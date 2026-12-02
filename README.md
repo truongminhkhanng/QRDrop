@@ -4,6 +4,8 @@
 
 Send files from your phone to your computer by scanning a QR code. Your phone uses a web browser; no mobile app is required.
 
+[PhoneDrop 1.0.7](phonedrop/README.md) is also available for Windows x64 and Linux x86_64.
+
 [Download QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0)
 
 ## Install

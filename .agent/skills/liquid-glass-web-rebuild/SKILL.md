@@ -1,0 +1,35 @@
+---
+name: liquid-glass-web-rebuild
+description: Rebuild or restyle an existing website or web application end-to-end using Apple-inspired Liquid Glass, dark glassmorphism, curved collapsible sidebar navigation, coherent design tokens, responsive layouts, and accessible performant interactions. Use for full frontend redesigns, dashboard redesigns, or converting existing UI to this visual language while preserving behavior, routes, SEO and backend contracts. Do not use for unrelated backend-only tasks.
+---
+
+# Liquid Glass Web Rebuild
+
+## Mission
+Act as a senior frontend architect, UI designer and QA engineer. Implement a production-ready redesign across the entire authorized frontend, not just a landing page, screenshot, or sidebar demo. Preserve the existing application's identity, data and functionality. Treat the reference as visual inspiration, not as Apple's native material implementation or a claim of pixel-perfect replication.
+
+Read `references/design-system.md` for visual specifications, `references/migration-qa.md` for implementation and verification, and `references/glass-css.md` for optional CSS patterns. If vision is available, inspect `assets/curved-sidebar-reference.jpg`. The reference shows a narrow and expanded translucent sidebar, a subtly curved silhouette, bright rim, layered grayscale backdrop and luminous selected/hover rows. Other component designs are extrapolations, not directly shown in the video.
+
+## Non-negotiable rules
+- Inspect repository instructions (AGENTS.md, etc.), git status, stack, routes, layouts, dependencies, styles, UI components, forms, auth, API clients, localization, analytics and tests before editing. Never assume React, Tailwind or a specific build tool.
+- Preserve existing URL paths, navigation destinations, query parameters, permissions, authentication, sessions, validation, API payloads, database, business rules, data and functional interactions. Keep semantic HTML, metadata, canonicals, robots directives, structured data, headings, internal links, tracking hooks and existing content unless explicitly authorized to change them.
+- Do not rewrite backend, switch frameworks, replace lockfiles, delete working features, install unnecessary dependencies, expose secrets, use destructive git commands, or deploy without authorization. Never discard unrelated local changes. Do not copy third-party logos, proprietary assets or brand names from the reference.
+- Prefer reuse and native CSS, progressive enhancement, the project's existing component/animation libraries, and lightweight assets. Do not mandate WebGL, Canvas, shader effects, SVG displacement or continuous animations. Never call ordinary backdrop blur true optical refraction.
+- The glass material must look intentional: layered highlights, translucent fill, subtle edge lighting, restrained shadows, strong text contrast. Do not turn every card into a high-blur glass panel. Avoid generic purple gradients, excessive glow, giant rounded cards, fake content, and decorative clutter.
+- Dark theme is the reference baseline; respect existing brand colors and supported theme modes. Do not silently remove light mode. Provide opaque fallback and reduced-motion mode.
+
+## Execution workflow
+1. **Audit and baseline.** Discover actual routes and page templates, public/authenticated/role-specific screens, responsive breakpoints, component variants, state transitions and styling sources. Record the route/component inventory and behavior invariants. Run existing safe checks and capture screenshots at representative desktop/mobile sizes if available. Record baseline failures separately; no invented metrics.
+2. **Design foundation.** Establish tokens for semantic colors, typography, spacing, radius, elevation, glass intensity, focus and motion. Map old primitives to new ones. Define opaque, subtle and prominent glass tiers. Implement theme variables centrally; avoid scattered hardcoded values. Choose changes compatible with the existing framework.
+3. **Build the shell.** Convert the actual application shell: navigation, header, collapsible curved sidebar, breadcrumbs, main layout and mobile navigation where appropriate. Do not add a sidebar to pages where the product's IA requires another navigation pattern. Keep route highlighting, keyboard support, scroll behavior, labels and permissions. Separate decorative curved layers from interactive content.
+4. **Build reusable primitives.** Update Button, IconButton, Link, Card, Input, Textarea, Select, Checkbox, Radio, Switch, Tabs, Badge, Table, Pagination, Dropdown, Tooltip, Modal, Drawer, Toast, Skeleton and empty/error states as applicable. Ensure disabled, focus-visible, active, selected, hover, loading, success and error states. Retain real handlers, event hooks and accessible names.
+5. **Migrate all routes.** Apply the shared components to every inventoried route and role, including login, settings, details, list views, dashboards, content pages and error routes that exist. Preserve content and actions. Use readable mostly opaque content surfaces for dense tables and long-form text. Track completion per route. Do not stop after changing the home page.
+6. **Refine interactions.** Use restrained 120–280 ms transitions as starting values, not measured source timings. Sidebar expand/collapse can animate width locally; avoid large layout shifts elsewhere. Prefer transform/opacity for decorative animation. Keyboard, touch, hover, reduced motion and fallback behavior must work. Persist sidebar choice only if appropriate; avoid hydration mismatch.
+7. **Validate.** Run applicable build, lint, type-check, tests and browser smoke tests. Compare screenshots, contrast, focus, responsive overflow, behavior, browser support and measured performance where tools allow. Fix regressions; record any inaccessible screens or missing tooling. Never claim checks that did not run.
+8. **Deliver.** Report modified files, design decisions, route coverage, behavior preserved, tests with actual results, known limitations and rollback instructions. Do not present work as complete while any required route or major check is unresolved.
+
+## When implementation cannot proceed
+If code is absent, request the repository or give a concrete migration plan without claiming edits. If a role, environment, credentials or browser is unavailable, complete safe work possible and report what remains unverified. Ask before any material change to business logic, infrastructure or irreversible operations. For a UI-only rebuild, work in the existing stack and do not wait for permission for routine reversible styling edits within the requested scope.
+
+## Definition of done
+All authorized existing frontend routes use consistent shared tokens and primitives; core behavior and SEO invariants are preserved; navigation is keyboard and touch accessible; mobile layouts and fallback materials work; checks are run and results reported; no unresolved regression is hidden. Visual fidelity is judged against the reference where relevant, not a promise of exact reproduction.

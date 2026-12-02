@@ -43,3 +43,10 @@ Meaningful interactions: append `HISTORY/YYYY-MM-DD.md` using the user's timezon
 
 ## Current commands
 See `README.md` for setup and `tools/codeintel/README.md` for exact graph semantics. Default verification: frontend `npm run build`; hashes `npm run test:hash`; graph `npm run test:codeintel`; mobile API regressions `npm run test:mobile`; backend `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features`; desktop `npm run tauri -- build` on a supported build host. Large-input SHA-256 check is opt-in: `npm run test:hash:large`. Mobile assets must be built before compiling Rust. If dependencies/build output were cleaned to save VPS space, restore with `npm ci` and `npm run build`; don't assume generated files exist.
+
+## PhoneDrop
+
+PhoneDrop is a separate LAN-only app under `phonedrop/`. Receiving starts off and requires approval on the PC before file bytes are written. Preserve all bytes supplied by the phone browser, including image format, dimensions and metadata.
+
+- Project planning and model recommendations: `.agent/skills/project-work-router/SKILL.md`.
+- Liquid Glass frontend redesign: `.agent/skills/liquid-glass-web-rebuild/SKILL.md`.

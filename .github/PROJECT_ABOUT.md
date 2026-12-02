@@ -1,11 +1,18 @@
-# Project listing
+# About QRDrop and PhoneDrop
 
-Use the gear icon beside **About** on the repository home page and enter the following fields.
+**GitHub description**
 
-- **Description (English):** Transfer files from your phone to your computer over a local network with QR codes and desktop approval.
-- **Description (Vietnamese alternative):** Gửi tệp từ điện thoại đến máy tính qua mạng nội bộ bằng mã QR, có xác nhận trên máy tính.
-- **Website:** https://github.com/truongminhkhanng/QRDrop/releases/latest
-- **Topics:** `file-transfer`, `local-network`, `qr-code`, `tauri`, `react`, `rust`, `windows`, `macos`, `linux`
-- **Visibility:** Public. Open Settings → General → Danger Zone → Change repository visibility → Change to public.
+Send files from your phone to your computer over a local network using a QR code and desktop approval.
 
-The repository has one description field. Use the English description above; both documentation languages are linked from the README.
+**Website**
+
+https://github.com/truongminhkhanng/QRDrop/releases
+
+**Topics**
+
+`file-transfer`, `local-network`, `qr-code`, `tauri`, `rust`, `python`, `windows`, `macos`, `linux`
+
+## Downloads
+
+- [QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0) for Windows, macOS and Linux.
+- [PhoneDrop 1.0.7](https://github.com/truongminhkhanng/QRDrop/releases/tag/phonedrop-v1.0.7) for Windows x64 and Linux x86_64. The desktop app requests approval before receiving files.

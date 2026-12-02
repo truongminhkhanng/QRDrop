@@ -4,6 +4,8 @@
 
 Gửi tệp từ điện thoại sang máy tính bằng cách quét mã QR. Điện thoại dùng trình duyệt, không cần cài thêm ứng dụng.
 
+[PhoneDrop 1.0.7](phonedrop/README.md) cũng có bản cho Windows x64 và Linux x86_64.
+
 ## Tải và cài đặt
 
 Mở [QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0), chọn bộ cài phù hợp với máy tính:
