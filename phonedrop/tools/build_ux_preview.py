@@ -37,14 +37,14 @@ mobile=mobile.replace('</head>',"<meta http-equiv=\"Content-Security-Policy\" co
 
 template=r'''<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PhoneDrop · Xem trước UX/UI</title><style>
-:root{font:15px 'Segoe UI',system-ui,sans-serif;color:#f1f5fc;background:#0b1018;color-scheme:dark}*{box-sizing:border-box}
+:root{font:15px 'Segoe UI',system-ui,sans-serif;color:#f3f6f6;background:#101114;color-scheme:dark}*{box-sizing:border-box}
 body{margin:0;padding:24px}h1{font-size:27px;margin:4px 0}p{line-height:1.55;color:#b6c4d8}.review{max-width:1420px;margin:auto}
 .note{padding:16px 20px;background:#262235;border:1px solid #635379;border-radius:10px;margin:18px 0}.note p{margin:3px 0}
 .toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0}button,select{font:inherit;background:#354761;border:1px solid #48607e;color:#f1f5fc;padding:10px 14px;cursor:pointer;border-radius:5px;min-height:44px}button:focus-visible,select:focus-visible{outline:3px solid #f4cb80;outline-offset:3px}.primary{background:#70d7bf;color:#09241f;border:0;font-weight:700}
 .layout{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:24px;align-items:start}.caption{font-size:13px;color:#b6c4d8;margin:10px 0}
-.desktop{background:#10151f;border:1px solid #354761;border-radius:8px;overflow:hidden;position:relative}.titlebar{padding:8px 15px;background:#1b2638;font-size:12px}.titlebar span{float:right;letter-spacing:16px}
-.apphead{display:flex;justify-content:space-between;align-items:center;padding:18px 22px}.apphead h2{font-size:29px;margin:0}.apphead p{margin:4px 0;font-size:13px}
-.content{padding:0 18px;display:grid;grid-template-columns:310px minmax(0,1fr);gap:12px}.card{background:#1b2638;padding:18px;min-width:0}.card h3{font-size:19px;margin:0 0 16px}.connect{text-align:center}.connect button{width:100%;margin-top:8px}.qr{width:224px;height:224px;background:#111d2a;border:2px dashed #70d7bf;margin:18px auto;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;color:#70d7bf}.qr svg{width:90px;height:90px}.qr strong{font-size:17px}.qr small{color:#b6c4d8}
+.desktop{background:#101114;border:1px solid #454a50;border-radius:12px;overflow:hidden;position:relative}.titlebar{padding:8px 15px;background:#1b1d21;font-size:12px}.titlebar span{float:right;letter-spacing:16px}
+.apphead{display:flex;justify-content:space-between;align-items:center;padding:12px 16px}.apphead h2{font-size:24px;margin:0}.apphead p{margin:4px 0;font-size:13px}
+.content{padding:0 12px;display:grid;grid-template-columns:290px minmax(0,1fr);gap:10px}.card{background:#202328;border:1px solid #596168;padding:14px;min-width:0}.card h3{font-size:17px;margin:0 0 8px}.connect{display:flex;flex-direction:column;text-align:center}.connect h3{order:0}.connect #detail{order:1}.connect #action{order:2}.connect #stop{order:3}.connect .qr{order:4}.connect p:not(#detail){order:5}.connect button:not(#action):not(#stop){order:6}.connect button{width:100%;margin-top:6px}.qr{width:176px;height:176px;background:#191c20;border:3px solid #596168;margin:10px auto;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;color:#70d7bf}.qr svg{width:64px;height:64px}.qr strong{font-size:15px}.qr small{color:#bec7ca}
 #detail{font-size:14px;min-height:50px}progress{height:12px;width:100%;accent-color:#70d7bf}.transfer{padding:8px 0 18px}.transfer p{margin:8px 0;font-size:14px;overflow-wrap:anywhere}
 .table{width:100%;border-collapse:collapse;font-size:13px;min-height:150px}.table th{padding:10px;background:#354761;text-align:left}.table td{padding:14px 6px;border-bottom:1px solid #354761}.empty{font-size:14px;color:#b6c4d8;text-align:center;padding:22px 0}
 .folder{margin-top:22px;font-size:13px;overflow-wrap:anywhere}.folder p{margin:4px 0}.footer{padding:14px 22px;font-size:13px}.footer .warning{color:#f4cb80;margin:4px 0}.footer p{margin:4px 0}
@@ -74,7 +74,7 @@ const $=id=>document.getElementById(id);let mode='offline';
 function mobileView(){const state=(mode==='pending'||mode==='waiting'||mode==='offline')?'pending':'approved';
  const stub='<script>window.REVIEW_STATE='+JSON.stringify(state)+';'+simulator+'<'+ '/script>';
  $('mobile').srcdoc=mobile.replace('</head>',stub+'</head>');}
-function render(){$('stop').disabled=mode==='offline';const v=views[mode==='complete'?'approved':mode];$('heading').textContent=v.title;$('detail').textContent=v.detail;$('action').textContent=v.action;
+function render(){$('stop').disabled=mode==='offline';$('qr').hidden=mode==='offline';const v=views[mode==='complete'?'approved':mode];$('heading').textContent=v.title;$('detail').textContent=v.detail;$('action').textContent=v.action;
  $('transfer').textContent=v.transfer;$('progress').value=v.progress;$('amount').textContent=v.amount||'File hoàn tất sẽ xuất hiện ở đây.';
  $('approval').hidden=mode!=='pending';$('qrText').textContent=v.show_qr?'QR xem trước':v.title;$('qrHint').textContent=v.show_qr?'Không dùng để kết nối':(mode==='receiving'?'Đang nhận từ điện thoại':'');
  const done=mode==='complete';$('receivedTitle').textContent=done?'Đã nhận · 1 file':'Đã nhận · 0 file';$('empty').hidden=done;

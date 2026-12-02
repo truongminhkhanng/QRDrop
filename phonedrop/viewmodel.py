@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 COLORS = {
-    'background': '#10151f', 'panel': '#1b2638', 'border': '#354761',
-    'text': '#f1f5fc', 'muted': '#b6c4d8', 'accent': '#70d7bf',
-    'accent_text': '#09241f', 'danger': '#ff9c9c', 'warning': '#f4cb80',
+    'background': '#101114', 'header': '#1b1d21', 'panel': '#202328',
+    'panel_alt': '#191c20', 'border': '#454a50', 'rim': '#596168',
+    'button': '#30363c', 'button_hover': '#404950', 'selection': '#335a56',
+    'disabled': '#929da5', 'text': '#f3f6f6', 'muted': '#bec7ca',
+    'accent': '#70d7bf', 'accent_text': '#09241f',
+    'danger': '#ffaaa9', 'warning': '#f4cb80',
 }
 
 

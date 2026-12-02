@@ -55,31 +55,53 @@ class PhoneDropApp:
         style.theme_use('clam')
         style.configure('.', background=c['background'], foreground=c['text'], font=('Segoe UI', 10))
         style.configure('TFrame', background=c['background'])
-        style.configure('Card.TFrame', background=c['panel'])
+        style.configure('Header.TFrame', background=c['header'], borderwidth=1,
+                        relief='solid', bordercolor=c['rim'])
+        style.configure('Card.TFrame', background=c['panel'], borderwidth=1,
+                        relief='solid', bordercolor=c['rim'])
+        style.configure('CardInner.TFrame', background=c['panel'])
         style.configure('TLabel', background=c['background'], foreground=c['text'])
+        style.configure('Brand.TLabel', background=c['header'], foreground=c['text'],
+                        font=('Segoe UI', 20, 'bold'))
+        style.configure('HeaderMuted.TLabel', background=c['header'], foreground=c['muted'])
+        style.configure('StatusIdle.TLabel', background=c['header'], foreground=c['muted'],
+                        font=('Segoe UI', 10, 'bold'))
+        style.configure('StatusActive.TLabel', background=c['header'], foreground=c['accent'],
+                        font=('Segoe UI', 10, 'bold'))
+        style.configure('StatusPending.TLabel', background=c['header'], foreground=c['warning'],
+                        font=('Segoe UI', 10, 'bold'))
         style.configure('Card.TLabel', background=c['panel'])
         style.configure('Muted.TLabel', foreground=c['muted'])
         style.configure('CardMuted.TLabel', background=c['panel'], foreground=c['muted'])
+        style.configure('CardEyebrow.TLabel', background=c['panel'], foreground=c['accent'],
+                        font=('Segoe UI', 9, 'bold'))
         style.configure('Title.TLabel', font=('Segoe UI', 23, 'bold'))
-        style.configure('Heading.TLabel', background=c['panel'], font=('Segoe UI', 13, 'bold'))
+        style.configure('Heading.TLabel', background=c['panel'], font=('Segoe UI', 14, 'bold'))
         style.configure('Safety.TLabel', foreground=c['warning'])
-        style.configure('TButton', padding=(12, 9), background=c['border'], borderwidth=0,
-                        foreground=c['text'], focuscolor=c['accent'])
-        style.map('TButton', background=[('active', '#445977')], foreground=[('disabled', '#90a0b8')])
-        style.configure('Accent.TButton', background=c['accent'], foreground=c['accent_text'])
-        style.map('Accent.TButton', background=[('active', '#94ead6')], foreground=[('disabled', '#536f69')])
-        style.configure('Danger.TButton', foreground=c['danger'])
+        style.configure('TButton', padding=(10, 7), background=c['button'], borderwidth=1,
+                        bordercolor=c['rim'], foreground=c['text'], focuscolor=c['accent'])
+        style.map('TButton', background=[('active', c['button_hover'])],
+                  foreground=[('disabled', c['disabled'])])
+        style.configure('Accent.TButton', background=c['accent'], foreground=c['accent_text'],
+                        bordercolor=c['accent'], font=('Segoe UI', 10, 'bold'))
+        style.map('Accent.TButton', background=[('active', '#94ead6')],
+                  foreground=[('disabled', '#536f69')])
+        style.configure('Danger.TButton', background=c['panel_alt'], foreground=c['danger'],
+                        bordercolor=c['border'])
+        style.map('Danger.TButton', background=[('active', '#433237')],
+                  foreground=[('disabled', c['disabled'])])
+        style.configure('Card.TSeparator', background=c['border'])
         style.configure('TCheckbutton', padding=8, background=c['background'], foreground=c['text'])
         style.map('TCheckbutton', background=[('active', c['panel'])])
-        style.configure('TEntry', fieldbackground=c['panel'], foreground=c['text'], insertcolor=c['text'])
-        style.map('TEntry', fieldbackground=[('readonly', c['panel'])], foreground=[('readonly', c['text'])])
-        style.configure('TCombobox', fieldbackground=c['panel'], foreground=c['text'], arrowcolor=c['text'])
-        style.map('TCombobox', fieldbackground=[('readonly', c['panel'])], foreground=[('readonly', c['text'])])
-        style.configure('Treeview', fieldbackground=c['panel'], background=c['panel'], foreground=c['text'],
-                        rowheight=30, borderwidth=0)
-        style.map('Treeview', background=[('selected', '#35596a')], foreground=[('selected', '#ffffff')])
-        style.configure('Treeview.Heading', background=c['border'], foreground=c['text'], padding=8)
-        style.configure('Horizontal.TProgressbar', background=c['accent'], troughcolor=c['border'], borderwidth=0)
+        style.configure('TEntry', fieldbackground=c['panel_alt'], foreground=c['text'], insertcolor=c['text'])
+        style.map('TEntry', fieldbackground=[('readonly', c['panel_alt'])], foreground=[('readonly', c['text'])])
+        style.configure('TCombobox', fieldbackground=c['panel_alt'], foreground=c['text'], arrowcolor=c['text'])
+        style.map('TCombobox', fieldbackground=[('readonly', c['panel_alt'])], foreground=[('readonly', c['text'])])
+        style.configure('Treeview', fieldbackground=c['panel_alt'], background=c['panel_alt'], foreground=c['text'],
+                        rowheight=32, borderwidth=0)
+        style.map('Treeview', background=[('selected', c['selection'])], foreground=[('selected', '#ffffff')])
+        style.configure('Treeview.Heading', background=c['button'], foreground=c['text'], padding=10)
+        style.configure('Horizontal.TProgressbar', background=c['accent'], troughcolor=c['panel_alt'], borderwidth=0)
         self.root.option_add('*TCombobox*Listbox.background', c['panel'])
         self.root.option_add('*TCombobox*Listbox.foreground', c['text'])
 
@@ -87,17 +109,19 @@ class PhoneDropApp:
         root = self.root
         root.columnconfigure(0, weight=1)
         root.rowconfigure(1, weight=1)
-        header = ttk.Frame(root, padding=(22, 14))
-        header.grid(row=0, column=0, sticky='ew')
+        header = ttk.Frame(root, style='Header.TFrame', padding=(16, 10))
+        header.grid(row=0, column=0, sticky='ew', padx=12, pady=(12, 10))
         header.columnconfigure(0, weight=1)
-        ttk.Label(header, text='PhoneDrop', style='Title.TLabel').grid(row=0, column=0, sticky='w')
-        ttk.Label(header, text='Từ điện thoại đến máy tính của bạn', style='Muted.TLabel').grid(row=1, column=0, sticky='w')
+        ttk.Label(header, text='PhoneDrop', style='Brand.TLabel').grid(row=0, column=0, sticky='w')
+        ttk.Label(header, text='Từ điện thoại đến máy tính của bạn', style='HeaderMuted.TLabel').grid(row=1, column=0, sticky='w', pady=(3, 0))
+        self.status_label = ttk.Label(header, style='StatusIdle.TLabel', anchor='e')
+        self.status_label.grid(row=0, column=1, sticky='e', padx=(12, 0))
         self.settings_button = ttk.Button(header, text='Cài đặt', command=self.open_settings)
-        self.settings_button.grid(row=0, column=1, rowspan=2, padx=(12, 0))
+        self.settings_button.grid(row=1, column=1, sticky='e', padx=(12, 0), pady=(4, 0))
 
         # Whole content scrolls when the screen or Windows text scaling leaves less space.
         viewport = ttk.Frame(root)
-        viewport.grid(row=1, column=0, sticky='nsew', padx=(18, 10))
+        viewport.grid(row=1, column=0, sticky='nsew', padx=(12, 6))
         viewport.rowconfigure(0, weight=1)
         viewport.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(viewport, highlightthickness=0, background=COLORS['background'])
@@ -114,22 +138,26 @@ class PhoneDropApp:
         root.bind('<Button-5>', lambda event: self.canvas.yview_scroll(2, 'units'), add='+')
         root.bind('<FocusIn>', self._reveal_focus, add='+')
 
-        self.connect_card = ttk.Frame(self.body, style='Card.TFrame', padding=18)
+        self.connect_card = ttk.Frame(self.body, style='Card.TFrame', padding=16)
         card = self.connect_card
+        ttk.Label(card, text='01  KẾT NỐI', style='CardEyebrow.TLabel').pack(fill='x', pady=(0, 4))
         self.heading = ttk.Label(card, text='Sẵn sàng kết nối', style='Heading.TLabel', anchor='center')
-        self.heading.pack(fill='x')
-        self.qr_frame = tk.Frame(card, width=248, height=248, background=COLORS['panel'])
-        self.qr_frame.pack(pady=12)
+        self.heading.pack(fill='x', pady=(0, 6))
+        ttk.Separator(card, style='Card.TSeparator').pack(fill='x', pady=(0, 10))
+        self.qr_rim = tk.Frame(card, background=COLORS['rim'], padx=3, pady=3)
+        self.qr_rim.pack(pady=(12, 10))
+        self.qr_frame = tk.Frame(self.qr_rim, width=176, height=176, background=COLORS['panel_alt'])
+        self.qr_frame.pack()
         self.qr_frame.pack_propagate(False)
-        self.qr_label = tk.Label(self.qr_frame, background=COLORS['panel'], foreground=COLORS['accent'],
-                                 font=('Segoe UI', 15, 'bold'), wraplength=220, justify='center')
+        self.qr_label = tk.Label(self.qr_frame, background=COLORS['panel_alt'], foreground=COLORS['accent'],
+                                 font=('Segoe UI', 12, 'bold'), wraplength=160, justify='center')
         self.qr_label.pack(expand=True, fill='both')
         self.connection_detail = ttk.Label(card, style='CardMuted.TLabel', wraplength=275, justify='center', anchor='center')
-        self.connection_detail.pack(fill='x', pady=(0, 12))
+        self.connection_detail.pack(fill='x', pady=(0, 8), before=self.qr_rim)
         self.action = ttk.Button(card, text='Tạo QR mới', command=self.connection_action)
-        self.action.pack(fill='x')
+        self.action.pack(fill='x', before=self.qr_rim)
         self.stop_button = ttk.Button(card, text='Tắt nhận file', command=self.disable_receiving, style='Danger.TButton')
-        self.stop_button.pack(fill='x', pady=(8, 0))
+        self.stop_button.pack(fill='x', pady=(6, 0), before=self.qr_rim)
         self.address_text = tk.StringVar(value='')
         ttk.Entry(card, textvariable=self.address_text, state='readonly').pack(fill='x', pady=(12, 4))
         self.copy_button = ttk.Button(card, text='Sao chép liên kết', command=self.copy_link)
@@ -139,22 +167,24 @@ class PhoneDropApp:
         ttk.Button(card, text='Trợ giúp kết nối', command=self.connection_help).pack(fill='x', pady=(8, 0))
         self.cert_button = ttk.Button(card, text='Đối chiếu chứng chỉ HTTPS', command=self.show_certificate)
 
-        self.receive_card = ttk.Frame(self.body, style='Card.TFrame', padding=18)
+        self.receive_card = ttk.Frame(self.body, style='Card.TFrame', padding=16)
         card = self.receive_card
         card.columnconfigure(0, weight=1)
-        ttk.Label(card, text='Nhận file', style='Heading.TLabel').grid(row=0, column=0, sticky='w')
+        ttk.Label(card, text='02  LƯU TRỮ', style='CardEyebrow.TLabel').grid(row=0, column=0, sticky='w')
+        ttk.Label(card, text='Nhận file', style='Heading.TLabel').grid(row=1, column=0, sticky='w', pady=(4, 0))
+        ttk.Separator(card, style='Card.TSeparator').grid(row=1, column=0, sticky='sew', pady=(30, 0))
         self.transfer_name = ttk.Label(card, text='Chưa có file đang gửi', style='Card.TLabel', wraplength=460)
-        self.transfer_name.grid(row=1, column=0, sticky='ew', pady=(18, 6))
+        self.transfer_name.grid(row=2, column=0, sticky='ew', pady=(10, 4))
         self.progress = ttk.Progressbar(card, mode='determinate', maximum=100)
-        self.progress.grid(row=2, column=0, sticky='ew')
+        self.progress.grid(row=3, column=0, sticky='ew')
         self.transfer_amount = ttk.Label(card, text=self.last_result, style='CardMuted.TLabel', wraplength=460)
-        self.transfer_amount.grid(row=3, column=0, sticky='ew', pady=(6, 20))
+        self.transfer_amount.grid(row=4, column=0, sticky='ew', pady=(4, 12))
         self.history_title = ttk.Label(card, text='Đã nhận · 0 file', style='Heading.TLabel')
-        self.history_title.grid(row=4, column=0, sticky='w', pady=(0, 10))
-        history = ttk.Frame(card, style='Card.TFrame')
-        history.grid(row=5, column=0, sticky='nsew')
+        self.history_title.grid(row=5, column=0, sticky='w', pady=(0, 10))
+        history = ttk.Frame(card, style='CardInner.TFrame')
+        history.grid(row=6, column=0, sticky='nsew')
         history.columnconfigure(0, weight=1)
-        self.table = ttk.Treeview(history, columns=('name', 'size'), show='headings', height=5, selectmode='browse')
+        self.table = ttk.Treeview(history, columns=('name', 'size'), show='headings', height=3, selectmode='browse')
         self.table.heading('name', text='Tên file')
         self.table.heading('size', text='Dung lượng')
         self.table.column('name', width=280, minwidth=160)
@@ -166,12 +196,12 @@ class PhoneDropApp:
         hscroll = ttk.Scrollbar(history, orient='horizontal', command=self.table.xview)
         hscroll.grid(row=1, column=0, sticky='ew')
         self.table.configure(xscrollcommand=hscroll.set)
-        ttk.Label(card, text='Thư mục nhận', style='CardMuted.TLabel').grid(row=6, column=0, sticky='w', pady=(14, 2))
+        ttk.Label(card, text='Thư mục nhận', style='CardMuted.TLabel').grid(row=7, column=0, sticky='w', pady=(14, 2))
         self.folder_label = ttk.Label(card, text=str(self.state.folder), style='Card.TLabel', wraplength=460)
-        self.folder_label.grid(row=7, column=0, sticky='ew')
-        ttk.Button(card, text='Mở thư mục', command=self.open_folder).grid(row=8, column=0, sticky='w', pady=(8, 0))
+        self.folder_label.grid(row=8, column=0, sticky='ew')
+        ttk.Button(card, text='Mở thư mục', command=self.open_folder).grid(row=9, column=0, sticky='w', pady=(8, 0))
 
-        footer = ttk.Frame(root, padding=(22, 10))
+        footer = ttk.Frame(root, padding=(14, 7))
         footer.grid(row=2, column=0, sticky='ew')
         self.safety = ttk.Label(footer, style='Safety.TLabel', wraplength=850)
         self.safety.pack(anchor='w', fill='x')
@@ -331,7 +361,7 @@ class PhoneDropApp:
         scroll = ttk.Scrollbar(dialog, orient='vertical', command=canvas.yview)
         scroll.grid(row=0, column=1, sticky='ns')
         canvas.configure(yscrollcommand=scroll.set)
-        form = ttk.Frame(canvas, padding=20)
+        form = ttk.Frame(canvas, padding=14)
         window = canvas.create_window(0, 0, window=form, anchor='nw')
         form.columnconfigure(0, weight=1)
         def fit_settings(event):
@@ -353,29 +383,29 @@ class PhoneDropApp:
         dangerous = tk.BooleanVar(value=self.state.allow_executables)
         folder = tk.StringVar(value=str(self.state.folder))
         ttk.Label(form, text='Kết nối mạng', font=('Segoe UI', 13, 'bold')).grid(row=0, column=0, sticky='w')
-        ttk.Label(form, text='IPv4 của máy tính trên Wi-Fi / Ethernet', style='Muted.TLabel').grid(row=1, column=0, sticky='w', pady=(12, 4))
+        ttk.Label(form, text='IPv4 của máy tính trên Wi-Fi / Ethernet', style='Muted.TLabel').grid(row=1, column=0, sticky='w', pady=(8, 3))
         ip_box = ttk.Combobox(form, textvariable=ip, values=self.addresses)
         ip_box.grid(row=2, column=0, sticky='ew')
         ttk.Label(form, text='Có nhiều card mạng? Chọn IP mà điện thoại truy cập được.',
-                  wraplength=440, style='Muted.TLabel').grid(row=3, column=0, sticky='ew', pady=(4, 12))
+                  wraplength=440, style='Muted.TLabel').grid(row=3, column=0, sticky='ew', pady=(3, 8))
         ttk.Checkbutton(form, text='Dùng HTTPS với chứng chỉ tự ký', variable=https).grid(row=4, column=0, sticky='w')
         ttk.Label(form, text='Khi bật, đối chiếu fingerprint chứng chỉ với PC trước khi gửi. Trình duyệt sẽ cảnh báo chứng chỉ tự ký.',
-                  wraplength=440, style='Muted.TLabel').grid(row=5, column=0, sticky='ew', pady=(0, 16))
+                  wraplength=440, style='Muted.TLabel').grid(row=5, column=0, sticky='ew', pady=(0, 10))
         if self.fingerprint:
-            ttk.Button(form, text='Xem fingerprint hiện tại', command=self.show_certificate).grid(row=6, column=0, sticky='w', pady=(0, 14))
+            ttk.Button(form, text='Xem fingerprint hiện tại', command=self.show_certificate).grid(row=6, column=0, sticky='w', pady=(0, 8))
         ttk.Label(form, text='Thư mục nhận', font=('Segoe UI', 13, 'bold')).grid(row=7, column=0, sticky='w')
-        ttk.Entry(form, textvariable=folder, state='readonly').grid(row=8, column=0, sticky='ew', pady=8)
+        ttk.Entry(form, textvariable=folder, state='readonly').grid(row=8, column=0, sticky='ew', pady=5)
         def choose_folder():
             value = filedialog.askdirectory(parent=dialog, initialdir=folder.get(), mustexist=True)
             if value:
                 folder.set(value)
         ttk.Button(form, text='Đổi thư mục', command=choose_folder).grid(row=9, column=0, sticky='w')
-        ttk.Label(form, text='Bảo vệ file', font=('Segoe UI', 13, 'bold')).grid(row=10, column=0, sticky='w', pady=(20, 4))
+        ttk.Label(form, text='Bảo vệ file', font=('Segoe UI', 13, 'bold')).grid(row=10, column=0, sticky='w', pady=(12, 3))
         ttk.Checkbutton(form, text='Cho phép file thực thi - NGUY HIỂM', variable=dangerous).grid(row=11, column=0, sticky='w')
         ttk.Label(form, text='Mặc định chặn file thực thi. File khác vẫn có thể chứa nội dung gây hại; chỉ nhận từ người bạn tin cậy.',
                   wraplength=440, style='Muted.TLabel').grid(row=12, column=0, sticky='ew')
         ttk.Label(form, text='Áp dụng sẽ ngắt phiên hiện tại. Nếu đang bật nhận, QR mới được tạo; nếu đang tắt, nhận file vẫn tắt.',
-                  wraplength=440, style='Safety.TLabel').grid(row=13, column=0, sticky='ew', pady=(20, 4))
+                  wraplength=440, style='Safety.TLabel').grid(row=13, column=0, sticky='ew', pady=(12, 4))
         def dismiss():
             dialog.destroy()
             self.settings = None
@@ -413,7 +443,7 @@ class PhoneDropApp:
                 self.state.close()
                 self.notice.configure(text='Đã lưu cài đặt. Bấm Bật nhận file khi sẵn sàng.')
             self.refresh()
-        buttons = ttk.Frame(dialog, padding=12)
+        buttons = ttk.Frame(dialog, padding=8)
         buttons.grid(row=1, column=0, columnspan=2, sticky='ew')
         ttk.Button(buttons, text='Hủy', command=dismiss).pack(side='left')
         ttk.Button(buttons, text='Áp dụng', style='Accent.TButton', command=apply).pack(side='right')
@@ -460,7 +490,7 @@ class PhoneDropApp:
         scroll = ttk.Scrollbar(viewport, command=canvas.yview)
         scroll.grid(row=0, column=1, sticky='ns')
         canvas.configure(yscrollcommand=scroll.set)
-        frame = ttk.Frame(canvas, padding=22)
+        frame = ttk.Frame(canvas, padding=16)
         window = canvas.create_window(0, 0, window=frame, anchor='nw')
         title = ttk.Label(frame, text='Thiết bị muốn gửi file', font=('Segoe UI', 16, 'bold'))
         title.pack(anchor='w', fill='x')
@@ -477,7 +507,7 @@ class PhoneDropApp:
         frame.bind('<Configure>', lambda event: canvas.configure(scrollregion=canvas.bbox('all')))
         dialog.bind('<MouseWheel>', lambda event: canvas.yview_scroll(-int(event.delta / 120), 'units'))
         # Decision and deadline remain visible even when device information needs scrolling.
-        footer = ttk.Frame(dialog, padding=(22, 12))
+        footer = ttk.Frame(dialog, padding=(16, 10))
         footer.grid(row=1, column=0, sticky='ew')
         self.countdown = ttk.Label(footer, style='Safety.TLabel')
         self.countdown.pack(anchor='w', pady=(0, 12))
@@ -505,9 +535,21 @@ class PhoneDropApp:
             self.after_id = None
         snapshot = self.state.snapshot()
         view = dashboard(snapshot, connected=self.server is not None)
+        if view['state'] == 'offline':
+            self.qr_rim.pack_forget()
+        elif not self.qr_rim.winfo_manager():
+            self.qr_rim.pack(after=self.stop_button, pady=(12, 10))
+        status = {
+            'offline': ('ĐANG TẮT', 'StatusIdle.TLabel'),
+            'waiting': ('SẴN SÀNG', 'StatusActive.TLabel'),
+            'pending': ('CHỜ XÁC NHẬN', 'StatusPending.TLabel'),
+            'approved': ('ĐÃ KẾT NỐI', 'StatusActive.TLabel'),
+            'receiving': ('ĐANG NHẬN', 'StatusActive.TLabel'),
+        }[view['state']]
+        self.status_label.configure(text=status[0], style=status[1])
         self.heading.configure(text=view['title'])
         self.connection_detail.configure(text=view['detail'])
-        self.action.configure(text=view['action'], style='Danger.TButton' if snapshot['session'] else 'TButton')
+        self.action.configure(text=view['action'], style='Danger.TButton' if snapshot['session'] else 'Accent.TButton')
         self.stop_button.configure(state='normal' if self.server else 'disabled')
         self.check_button.configure(state='normal' if self.server else 'disabled')
         self.copy_button.configure(state='normal' if view['show_qr'] else 'disabled')
@@ -518,7 +560,7 @@ class PhoneDropApp:
                 qr = qrcode.QRCode(border=4, box_size=1)
                 qr.add_data(self.server.origin + '/?t=' + snapshot['token'])
                 qr.make(fit=True)
-                qr.box_size = max(2, 240 // len(qr.get_matrix()))
+                qr.box_size = max(2, 168 // len(qr.get_matrix()))
                 self.photo = ImageTk.PhotoImage(qr.make_image().get_image(), master=self.root)
                 self.qr_label.configure(image=self.photo, text='')
                 self.qr_token = snapshot['token']

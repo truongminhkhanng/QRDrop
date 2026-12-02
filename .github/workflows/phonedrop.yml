@@ -88,10 +88,36 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-linux:
+    name: Build and smoke test Linux x86_64
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth tk
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --name PhoneDrop-linux-x86_64 app.py
+      - run: |
+          timeout 90s xvfb-run -a ./dist/PhoneDrop-linux-x86_64 --self-test smoke-result.json
+          cd dist
+          sha256sum PhoneDrop-linux-x86_64 > PhoneDrop-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhoneDrop-Linux
+          path: |
+            phonedrop/dist/PhoneDrop-linux-x86_64
+            phonedrop/dist/PhoneDrop-linux-x86_64.sha256
+            phonedrop/smoke-result.json
+          if-no-files-found: error
+
   release:
     name: Release tagged executable
     if: startsWith(github.ref, 'refs/tags/phonedrop-v') || startsWith(github.ref, 'refs/heads/release/phonedrop-v')
-    needs: build
+    needs: [build, build-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -110,7 +136,11 @@ jobs:
         with:
           name: PhoneDrop-Windows
           path: artifact
-      - name: Verify downloaded executable before publishing
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhoneDrop-Linux
+          path: artifact-linux
+      - name: Verify downloaded executables before publishing
         working-directory: .
         shell: python
         env:
@@ -130,6 +160,14 @@ jobs:
           assert all(result.get(key) is True for key in ('ok', 'tk', 'qr', 'tls', 'desktop_ui', 'http_upload', 'receive_toggle', 'connection_page'))
           print(f'PhoneDrop.exe: {len(data)} bytes; SHA-256 {digest}')
           print(json.dumps(result))
+          linux = Path('artifact-linux')
+          binary = linux / 'dist/PhoneDrop-linux-x86_64'
+          data = binary.read_bytes()
+          assert data[:6] == bytes.fromhex('7f454c460201') and data[18:20] == bytes.fromhex('3e00')
+          assert hashlib.sha256(data).hexdigest() == binary.with_suffix('.sha256').read_text().split()[0]
+          result = json.loads((linux / 'smoke-result.json').read_text())
+          assert result.get('version') == os.environ['PHONE_DROP_RELEASE_VERSION']
+          assert all(result.get(key) is True for key in ('ok', 'tk', 'qr', 'tls', 'desktop_ui', 'http_upload', 'receive_toggle', 'connection_page'))
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
@@ -142,11 +180,13 @@ jobs:
           fail_on_unmatched_files: true
           generate_release_notes: false
           body: |
-            ## PhoneDrop ${{ steps.version.outputs.version }} — Windows 64-bit
+            ## PhoneDrop ${{ steps.version.outputs.version }} — Windows và Linux x86_64
 
             Thay đổi của phiên bản này: https://github.com/${{ github.repository }}/blob/${{ github.sha }}/phonedrop/CHANGELOG.md
 
             Tải PhoneDrop.exe, mở trên máy tính, bấm Bật nhận file, quét QR bằng điện thoại cùng mạng Wi-Fi/LAN và bấm Cho phép trên PC. Không cần cài Python. Máy tính dùng Ethernet vẫn được nếu điện thoại truy cập được cùng mạng nội bộ.
+
+            Trên Linux x86_64 (kiểm thử trên Ubuntu 24.04), chạy `chmod +x PhoneDrop-linux-x86_64` rồi mở tệp từ phiên desktop. Dùng `sha256sum -c PhoneDrop-linux-x86_64.sha256` để đối chiếu checksum.
 
             - Giao diện tiếng Việt, nền tối; chọn nhiều file, xem tiến trình và kết quả từng file.
             - Phiên nhận tối đa 12 giờ; bấm Ngắt kết nối bất cứ lúc nào. File hoàn tất được giữ lại, file dở bị hủy.
@@ -161,3 +201,5 @@ jobs:
           files: |
             artifact/dist/PhoneDrop.exe
             artifact/dist/PhoneDrop.exe.sha256
+            artifact-linux/dist/PhoneDrop-linux-x86_64
+            artifact-linux/dist/PhoneDrop-linux-x86_64.sha256

@@ -1,4 +1,4 @@
-# PhoneDrop 1.0.2
+# PhoneDrop 1.0.7
 
 Ứng dụng Windows dùng Python 3.12 + Tkinter để nhận file từ trình duyệt điện thoại qua Wi-Fi/LAN. Điện thoại không cần cài app; trang tiếng Việt, dark mode, không CDN, không truy cập Internet khi chuyển file.
 
@@ -6,7 +6,7 @@
 
 Bản 1.0.0 đã tạo EXE và chạy smoke test thành công trên Windows trong [CI38055824859](https://github.com/truongminhkhanng/QRDrop/actions/runs/38055824859); 129 test Python và 11 test JavaScript đạt trên Windows/Linux. Xem `VERIFICATION.md` để biết chính xác phần đã chạy và phần bị môi trường chặn. Chỉ coi bản `.exe` được xác minh khi workflow **Test and build PhoneDrop** xanh, gồm cả smoke test chạy chính executable. Source chưa được chứng minh hoạt động trên điện thoại thật.
 
-Source hiện tại là **1.0.2**; số phiên bản hiện trên thanh tiêu đề PC. Xem [lịch sử thay đổi](CHANGELOG.md). Workflow kiểm tra số phiên bản trong EXE khớp tag trước khi phát hành.
+Source hiện tại là **1.0.7**; số phiên bản hiện trên thanh tiêu đề PC. Xem [lịch sử thay đổi](CHANGELOG.md). Workflow kiểm tra số phiên bản trong EXE khớp tag trước khi phát hành.
 
 ## Cách dùng trên Windows
 
@@ -14,7 +14,7 @@ Source hiện tại là **1.0.2**; số phiên bản hiện trên thanh tiêu đ
 2. Chạy app bằng tài khoản thường, không cần Administrator. Ứng dụng khởi động với nhận file **đang tắt**. Bấm **Bật nhận file** để mở cổng ngẫu nhiên **chỉ trên IPv4 LAN đã chọn**. Nếu nhiều card mạng/VPN, mở **Cài đặt**, chọn hoặc nhập IP của card Wi-Fi/Ethernet đúng rồi bấm **Áp dụng**. Không có IP LAN hợp lệ thì app không mở listener.
 3. Điện thoại kết nối cùng mạng nội bộ có thể truy cập máy tính. Máy tính cắm Ethernet vẫn dùng được nếu điện thoại Wi-Fi cùng mạng và router cho phép liên lạc giữa hai thiết bị.
 4. Quét QR. Trang hiện **Đang chờ máy tính xác nhận**. Máy tính hiện cửa sổ trên cùng, gồm IP, User-Agent, **Cho phép / Từ chối**. Chỉ cho phép nếu bạn vừa quét. Quá 60 giây tự từ chối; đóng hộp thoại cũng là từ chối.
-5. Sau khi cho phép, chọn nhiều file và bấm **Gửi file**. File gửi tuần tự; mỗi file có tiến trình và kết quả **Xong / Lỗi**. Giữ màn hình điện thoại và trang web hoạt động trong lúc gửi.
+5. Sau khi cho phép, bấm **Thêm file** để chọn ảnh/file trong thư viện hoặc trình quản lý file. Tên và dung lượng file đã chọn hiện ngay trên web để kiểm tra; bấm **Gửi file** để bắt đầu. File gửi tuần tự; mỗi file có tiến trình và kết quả **Xong / Lỗi**. Giữ màn hình điện thoại và trang web hoạt động trong lúc gửi.
 6. File vào `~/Downloads/PhoneDrop`. Trong **Cài đặt**, **Đổi thư mục** chọn thư mục đang tồn tại; bấm **Áp dụng** để đổi và hủy phiên cũ; **Mở thư mục** dùng trình quản lý file hệ điều hành. App không tự mở file nhận được. Danh sách trong app giữ 200 file gần nhất của lần chạy hiện tại.
 7. **Tạo QR mới** khi đang chờ hoặc **Ngắt kết nối** khi có thiết bị thu hồi phiên ngay, đóng socket upload đang chạy và dọn `.part` đang sở hữu. File đã hoàn thành được giữ lại. QR mới sẵn sàng cho lần ghép nối tiếp. Bấm **Tắt nhận file** để đóng hoàn toàn kết nối mà vẫn giữ cửa sổ app; bấm **Bật nhận file** để nhận lại bằng QR mới. Đóng cửa sổ sẽ thoát app và dừng nhận.
 

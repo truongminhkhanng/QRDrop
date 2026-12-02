@@ -8,12 +8,12 @@ const html=execFileSync(process.env.PYTHON||(process.platform==='win32'?'python'
   env:{...process.env,PYTHONIOENCODING:'utf-8'}});
 const script=html.split('<script nonce=')[1].split('>').slice(1).join('>').split('</script>')[0].replace('__SESSION_JSON__','"test-session"');
 class Element{
- constructor(){this.hidden=false;this.disabled=false;this.textContent='';this.children=[];this.events={};this.files=[];this.value='';}
+ constructor(){this.hidden=false;this.disabled=false;this.textContent='';this.children=[];this.events={};this.files=[];this.value='';this.clickCount=0;}
  addEventListener(name,fn){this.events[name]=fn;}
  append(...children){this.children.push(...children);}
  replaceChildren(...children){this.children=children;}
  setAttribute(){}
- click(){if(!this.disabled&&this.events.click)return this.events.click();}
+ click(){if(this.disabled)return;this.clickCount++;if(this.events.click)return this.events.click();}
 }
 function harness({status='approved',uploadCodes=[201],failPoll=0,holdUploads=false}={}){
  const elements=new Map();const scheduled=[];const uploads=[],requests=[];let pollNumber=0,inFlight=0,maxInFlight=0;
@@ -45,7 +45,13 @@ function harness({status='approved',uploadCodes=[201],failPoll=0,holdUploads=fal
 test('pending receiver exposes no upload controls',async()=>{
  const h=harness({status:'pending'});await h.flush();
  assert.equal(h.get('controls').hidden,true);
+ h.get('pick').click();assert.equal(h.get('files').clickCount,0);
  await h.select([{name:'a.txt',size:4}]);await h.get('send').events.click();assert.equal(h.uploads.length,0);
+});
+test('add button opens native picker only after desktop approval',async()=>{
+ const h=harness();await h.flush();
+ h.get('pick').click();assert.equal(h.get('files').clickCount,1);
+ h.disconnect();h.get('pick').click();assert.equal(h.get('files').clickCount,1);
 });
 test('selection shows count/size and untrusted name as text',async()=>{
  const h=harness();await h.flush();await h.select([{name:'<img src=x onerror=alert(1)>',size:1024},{name:'b',size:1024}]);
@@ -87,7 +93,10 @@ test('three polling failures end session with explicit recovery instruction',asy
 test('500 selected files are sent sequentially once with the longer deadline',async()=>{
  const h=harness();await h.flush();
  const files=Array.from({length:500},(_,i)=>({name:`image-${i}.jpg`,size:1024}));
- await h.select(files);await h.get('send').events.click();
+ await h.select(files);
+ assert.equal(h.get('queue').children.length,30);
+ assert.match(h.get('queue-note').textContent,/30 \/ 500/);
+ await h.get('send').events.click();
  assert.deepEqual(h.uploads,files);assert.equal(h.maxInFlight,1);
  assert.equal(h.get('summary').textContent,'Đã lưu 500 / 500 file.');
  assert.ok(h.requests.every(request=>request.timeout===12*60*60*1000));
@@ -110,4 +119,14 @@ test('manual disconnect aborts active upload and prevents the rest of a large ba
  assert.equal(h.uploads.length,1);assert.equal(h.requests[0].aborted,true);
  assert.equal(h.get('controls').hidden,true);assert.equal(h.get('pick').disabled,true);
  assert.equal(h.get('summary').textContent,'Đã lưu 0 / 500 file · 500 file chưa xác nhận thành công.');
+});
+
+test('reselecting replaces the preview before any upload',async()=>{
+ const h=harness();await h.flush();
+ await h.select([{name:'old.jpg',size:10}]);
+ await h.select([{name:'new.jpg',size:20},{name:'notes.txt',size:30}]);
+ assert.deepEqual(h.get('queue').children.map(row=>row.children[0].textContent),['new.jpg','notes.txt']);
+ assert.equal(h.uploads.length,0);
+ await h.get('send').events.click();
+ assert.deepEqual(h.uploads.map(file=>file.name),['new.jpg','notes.txt']);
 });

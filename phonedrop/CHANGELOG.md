@@ -1,6 +1,33 @@
 # PhoneDrop — Lịch sử phiên bản
 
-## 1.0.2 — 2026-10-12
+## 1.0.7
+
+- Moved the mobile Send button above the file list and reduced rendering work for large selections.
+
+## 1.0.6 - 2026-12-02
+
+- Reduced desktop QR, card and dialog spacing; the primary receive action stays visible at startup and at 640×500.
+- Shows filenames and sizes on the phone page immediately after native file selection, with a bounded scrolling list and explicit Send action.
+- Remote Internet receiving was deferred at the user's request; receiving remains local-network only.
+
+## 1.0.5 - 2026-12-02
+
+- Rebuilt the desktop graphite interface with clearer connection status, QR framing, receiving hierarchy and consistent controls.
+- Rebuilt the mobile transfer page with responsive dark glass, readable focus states and opaque/reduced-transparency fallbacks.
+- Kept desktop approval, direct file selection and explicit sending unchanged.
+
+## 1.0.4 - 2026-12-02
+
+- Reworked the desktop header, connection and receiving cards with clearer hierarchy, spacing and a framed QR area.
+- Highlighted the enable-receiving action while retaining the existing approval, settings and upload behavior.
+
+## 1.0.3 - 2026-12-02
+
+- Refreshed the mobile dark-glass interface with opaque, reduced-transparency and forced-color fallbacks.
+- The Add files button opens the native file picker after desktop approval; sending remains explicit.
+- Refined desktop card surfaces without changing approval, session or upload limits.
+
+## 1.0.2 - 2026-10-12
 
 - Thêm Bật nhận file / Tắt nhận file; mặc định tắt khi khởi động. Tắt đóng kết nối, thu hồi QR/phiên và hủy file dở; giữ file hoàn tất.
 - Mở IP:cổng không có mã QR sẽ hiện trang kiểm tra kết nối, không tiêu thụ QR hoặc tính lỗi mã khiến thiết bị bị khóa tạm.
