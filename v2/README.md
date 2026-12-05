@@ -4,7 +4,7 @@
 
 QRDrop V2 lets a phone send files to a computer through its browser on the local network. The computer must enable receiving and approve the file list before an upload can start. QRDrop checks file integrity before saving. Existing files are preserved.
 
-**Development status.** The receiver and Rust WebAssembly sender are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
+**Development status.** The native desktop receiver and Rust WebAssembly sender are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
 
 ## Local network and file quality
 
@@ -21,13 +21,25 @@ rustup target add wasm32-unknown-unknown
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path v2/crates/qrdrop-web/Cargo.toml
 ```
 
+### Build the desktop app
+
+Generate the browser bundle before building the desktop binary. Install the version of the wasm-bindgen CLI under `wasm-bindgen` in `v2/crates/qrdrop-web/Cargo.lock`.
+
+```sh
+wasm-bindgen --target web --out-dir v2/crates/qrdrop-web/bundle \
+  v2/crates/qrdrop-web/target/wasm32-unknown-unknown/release/qrdrop_web.wasm
+cargo build --locked --release --manifest-path v2/crates/qrdrop-desktop/Cargo.toml
+```
+
+Open the development binary, choose a LAN address and a receiving folder, then select **Bật nhận tệp** (Enable receiving). Scan the QR code and select the files to send. Review the file list on the computer and select **Cho phép** (Allow).
+
 The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
 
 ## Tiếng Việt
 
 QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Trên máy tính, bật nhận tệp và duyệt danh sách trước khi gửi. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
 
-**Tình trạng phát triển.** Bộ nhận và trang gửi WebAssembly đang được triển khai. V2 chưa có bộ cài phát hành. Nếu cần dùng ngay, xem [QRDrop 1.0.0](../README.vi.md).
+**Tình trạng phát triển.** Ứng dụng nhận tệp trên máy tính và trang gửi WebAssembly đang được phát triển. V2 chưa có bộ cài phát hành. Nếu cần dùng ngay, xem [QRDrop 1.0.0](../README.vi.md).
 
 ### Mạng nội bộ và chất lượng tệp
 
