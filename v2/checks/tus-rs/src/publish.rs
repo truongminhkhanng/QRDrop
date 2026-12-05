@@ -128,6 +128,38 @@ mod tests {
         assert_eq!(std::fs::read(destination).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "requires the CI 4 MiB destination mount"]
+    async fn full_destination_does_not_publish_partial_file() {
+        let mount = std::env::var_os("QRDROP_FULL_DISK_MOUNT").expect("destination mount");
+        let root = tempfile::tempdir_in(mount).unwrap();
+        let destination = root.path().join("video.bin");
+        let block = Bytes::from(vec![7; 1024 * 1024]);
+        let blocks = 8;
+        let mut digest = Sha256::new();
+        for _ in 0..blocks {
+            digest.update(&block);
+        }
+        let expected = FileOffer {
+            path: "video.bin".into(),
+            bytes: (block.len() * blocks) as u64,
+            sha256: digest.finalize().into(),
+        };
+        let source = stream::iter((0..blocks).map(|_| Ok(block.clone())));
+        let error = publish_verified(source, &expected, &destination).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+        let expected = FileOffer {
+            path: "video.bin".into(),
+            bytes: block.len() as u64,
+            sha256: Sha256::digest(&block).into(),
+        };
+        publish_verified(stream::iter([Ok(block)]), &expected, &destination).await.unwrap();
+        assert_eq!(std::fs::metadata(destination).unwrap().len(), expected.bytes);
+    }
     #[cfg(unix)]
     #[tokio::test]
     async fn relative_destination_creates_folders_without_following_symlinks() {

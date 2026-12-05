@@ -49,6 +49,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
+      - name: Verify receiving when the destination is full
+        run: |
+          destination=$(mktemp -d)
+          trap 'sudo umount "$destination" && rmdir "$destination"' EXIT
+          sudo mount -t tmpfs -o size=4M,mode=1777 tmpfs "$destination"
+          QRDROP_FULL_DISK_MOUNT="$destination" cargo +stable test --locked --lib publish::tests::full_destination_does_not_publish_partial_file -- --ignored --exact
 
   web:
     runs-on: ubuntu-24.04
