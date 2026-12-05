@@ -2,12 +2,11 @@ name: QRDrop V2 build
 on:
   push:
     branches: [rewrite/rust-native-v2]
-    paths: [v2/**, .github/workflows/qrdrop-v2.yml]
+    paths:
+      - 'v2/**'
+      - '!v2/README.md'
+      - '.github/workflows/qrdrop-v2.yml'
   workflow_dispatch:
-
-concurrency:
-  group: qrdrop-v2-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
