@@ -196,7 +196,7 @@ async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u
             !id.is_empty() && id.bytes().all(|n| n.is_ascii_alphanumeric() || n == b'-' || n == b'_')
         }))
         .ok_or_else(|| "Địa chỉ tải lên không hợp lệ.".to_owned())?;
-    let head = Request::new(&location).method("HEAD".parse().unwrap())
+    let head = Request::get(&location).method("HEAD".parse().unwrap())
         .header("Tus-Resumable", PROTOCOL)
         .header("Authorization", grant)
         .send().await.map_err(network)?;
