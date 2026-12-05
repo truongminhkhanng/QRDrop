@@ -1,0 +1,207 @@
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
+mod receiver;
+
+use std::{net::Ipv4Addr, path::PathBuf, thread::JoinHandle};
+
+use eframe::egui::{self, ColorImage, TextureHandle};
+use qrcode::{QrCode, types::Color};
+use receiver::{Command, Event, Snapshot};
+use tokio::sync::mpsc;
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([560.0, 620.0])
+            .with_min_inner_size([420.0, 520.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "QRDrop",
+        options,
+        Box::new(|context| Ok(Box::new(Desktop::new(&context.egui_ctx)))),
+    )
+}
+
+struct Desktop {
+    addresses: Vec<Ipv4Addr>,
+    address: Option<Ipv4Addr>,
+    folder: Option<PathBuf>,
+    snapshot: Snapshot,
+    qr: Option<TextureHandle>,
+    qr_url: Option<String>,
+    busy: bool,
+    message: Option<&'static str>,
+    commands: mpsc::UnboundedSender<Command>,
+    events: std::sync::mpsc::Receiver<Event>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Desktop {
+    fn new(context: &egui::Context) -> Self {
+        context.set_pixels_per_point(1.12);
+        let addresses = lan_addresses();
+        let (commands, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, events) = std::sync::mpsc::channel();
+        let context = context.clone();
+        let worker = std::thread::spawn(move || receiver::run(command_rx, event_tx, context));
+        Self {
+            address: addresses.first().copied(),
+            addresses,
+            folder: None,
+            snapshot: Snapshot::default(),
+            qr: None,
+            qr_url: None,
+            busy: false,
+            message: None,
+            commands,
+            events,
+            worker: Some(worker),
+        }
+    }
+
+    fn request(&mut self, command: Command) {
+        self.message = None;
+        self.busy = self.commands.send(command).is_ok();
+        if !self.busy {
+            self.message = Some("QRDrop không phản hồi. Hãy đóng rồi mở lại ứng dụng.");
+        }
+    }
+
+    fn receive_events(&mut self, context: &egui::Context) {
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                Event::Snapshot(snapshot) => {
+                    if snapshot.qr_url != self.qr_url {
+                        self.qr = snapshot.qr_url.as_deref().and_then(|url| qr_texture(context, url));
+                        self.qr_url.clone_from(&snapshot.qr_url);
+                    }
+                    self.snapshot = snapshot;
+                }
+                Event::Ready(message) => {
+                    self.message = message;
+                    self.busy = false;
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive_events(context);
+        egui::CentralPanel::default().show(context, |ui| {
+            ui.heading("Nhận tệp");
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.label("Mạng nội bộ");
+                ui.add_enabled_ui(!self.snapshot.enabled && !self.busy, |ui| {
+                    egui::ComboBox::from_id_salt("lan-address")
+                        .selected_text(self.address.map_or_else(|| "Chưa có kết nối".into(), |ip| ip.to_string()))
+                        .show_ui(ui, |ui| {
+                            for ip in &self.addresses {
+                                ui.selectable_value(&mut self.address, Some(*ip), ip.to_string());
+                            }
+                        });
+                    if ui.button("Làm mới").clicked() {
+                        self.addresses = lan_addresses();
+                        if self.address.is_none_or(|ip| !self.addresses.contains(&ip)) {
+                            self.address = self.addresses.first().copied();
+                        }
+                    }
+                });
+            });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.snapshot.enabled && !self.busy, egui::Button::new("Chọn thư mục nhận")).clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.folder = Some(folder);
+                    }
+                }
+                if let Some(folder) = &self.folder {
+                    ui.add(egui::Label::new(folder.display().to_string()).truncate());
+                }
+            });
+            if let Some(message) = self.message {
+                ui.label(message);
+            }
+            ui.add_space(20.0);
+
+            if !self.snapshot.enabled {
+                ui.label("Bật nhận tệp để tạo mã QR.");
+                let ready = self.address.is_some() && self.folder.is_some() && !self.busy;
+                if ui.add_enabled(ready, egui::Button::new("Bật nhận tệp")).clicked() {
+                    if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
+                        self.request(Command::Enable { address, folder });
+                    }
+                }
+                return;
+            }
+
+            if let Some(pending) = &self.snapshot.pending {
+                ui.label(format!("Điện thoại muốn gửi {} tệp.", pending.files.len()));
+                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                    for (path, bytes) in &pending.files {
+                        ui.label(format!("{path} ({bytes} byte)"));
+                    }
+                });
+                ui.label(format!("Còn {} giây để cho phép.", pending.time_left.as_secs() + 1));
+                if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
+                    self.request(Command::Approve);
+                }
+            } else if self.snapshot.approved {
+                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
+            } else if let Some(qr) = &self.qr {
+                ui.label("Dùng camera điện thoại quét mã QR.");
+                ui.image((qr.id(), egui::vec2(240.0, 240.0)));
+            } else {
+                ui.label("Mã QR đã hết hạn. Hãy tắt rồi bật lại nhận tệp.");
+            }
+            ui.add_space(16.0);
+            if ui.add_enabled(!self.busy, egui::Button::new("Tắt nhận tệp")).clicked() {
+                self.request(Command::Disable);
+            }
+        });
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        let _ = self.commands.send(Command::Shutdown);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+fn lan_addresses() -> Vec<Ipv4Addr> {
+    let mut addresses: Vec<_> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|interface| match interface.ip() {
+            std::net::IpAddr::V4(ip) if ip.is_private() => Some(ip),
+            _ => None,
+        })
+        .collect();
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+}
+
+fn qr_texture(context: &egui::Context, url: &str) -> Option<TextureHandle> {
+    let code = QrCode::new(url.as_bytes()).ok()?;
+    let width = code.width();
+    let side = width + 8;
+    let mut pixels = vec![255; side * side];
+    for y in 0..width {
+        for x in 0..width {
+            if code[(x, y)] == Color::Dark {
+                pixels[(y + 4) * side + x + 4] = 0;
+            }
+        }
+    }
+    Some(context.load_texture(
+        "receive-qr",
+        ColorImage::from_gray([side, side], &pixels),
+        egui::TextureOptions::NEAREST,
+    ))
+}
