@@ -58,3 +58,19 @@ CI 47512157879 đã hoàn tất 39 phép đo, gồm bảy tập dữ liệu ch�
 | 4 tệp 100 MiB | 3,009 | 9,541 |
 
 Trên tệp 512 MiB, cấu hình V2 2 MiB / 4 luồng đạt 56,7 MiB/s. Các cấu hình 4 MiB / 2 luồng và 8 MiB / 4 luồng lần lượt đạt 60,4 và 60,2 MiB/s. Mức cao nhất lần chạy này là 65,0 MiB/s với 8 MiB / 16 luồng. V2 còn chậm hơn V1 ở ca tệp lớn. Khoảng chờ polling của V1 cũng ảnh hưởng đến các ca nhiều tệp nhỏ. Chưa chốt cấu hình mặc định mới từ một lượt duy nhất. [CI và báo cáo đầy đủ](https://github.com/truongminhkhanng/QRDrop/actions/runs/47512157879)
+
+### Lượt đo với bộ đệm ghi 512 KiB
+
+Lượt CI 47513214720 hoàn thành cả 39 phép đo. V1 và V2 chạy cùng lượt trên runner Ubuntu này. Thời gian của V1 cũng giảm so với lượt CI trước, nên số liệu giữa hai lượt chưa xác định được mức cải thiện riêng của bộ đệm.
+
+| Dữ liệu | V1 (giây) | V2 (giây) |
+|---|---:|---:|
+| 10 MiB | 0,043 | 0,102 |
+| 100 MiB | 0,310 | 0,849 |
+| 1 GiB | 5,974 | 13,861 |
+| 5 GiB | 29,489 | 61,111 |
+| 100 tệp 4 KiB | 2,181 | 0,166 |
+| 1.000 tệp 4 KiB | 24,466 | 1,625 |
+| 4 tệp 100 MiB | 1,167 | 4,445 |
+
+Với tệp 512 MiB, cấu hình 2 MiB / 4 luồng đạt 74,4 MiB/s. Cấu hình 4 MiB / 2 luồng đạt 85,7 MiB/s. Hai cấu hình 4 MiB / 16 luồng và 8 MiB / 4 luồng đều đạt khoảng 90,9 MiB/s. Báo cáo còn có tài nguyên tiến trình do GNU time ghi lại. Dùng lượt đo theo từng giai đoạn để xác định phần tốn thời gian khi tải lên, xác minh và lưu. [Báo cáo CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513214720/artifacts/15929713073)
