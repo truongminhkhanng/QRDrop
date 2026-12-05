@@ -31,9 +31,9 @@ wasm-bindgen --target web --out-dir v2/crates/qrdrop-web/bundle \
 cargo build --locked --release --manifest-path v2/crates/qrdrop-desktop/Cargo.toml
 ```
 
-Open the development binary and choose a LAN address. QRDrop uses the system Downloads folder when available. Select **Đổi thư mục mặc định** (Change default folder) to remember a different location, or **Chọn thư mục cho phiên này** (Choose folder for this session) for a one-time change. Then select **Bật nhận tệp** (Enable receiving). Scan the QR code and select the files to send. Review the file list on the computer and select **Cho phép** (Allow).
+Open the development binary and choose a LAN address. QRDrop uses the system Downloads folder when available. In **Cài đặt** (Settings), select **Đổi thư mục mặc định** (Change default folder) to remember a different location, or **Chọn thư mục cho phiên này** (Choose folder for this session) for a one-time change. Then select **Bật nhận tệp** (Enable receiving). Scan the QR code and select the files to send. Review the file list on the computer and select **Cho phép** (Allow).
 
-To send files from the computer, select **Chọn tệp để gửi** (Choose files to send), then scan the new QR code and choose a file to download. Keep QRDrop open on the computer until the download completes. To send to another computer, select **Sao chép liên kết gửi** (Copy share link), then open it under **Nhận từ liên kết chia sẻ** (Receive from a share link) in QRDrop on the receiving computer.
+From the main screen, select **Chọn tệp để gửi** (Choose files to send), then scan the new QR code and choose a file to download. Keep QRDrop open on the computer until the download completes. To send to another computer, select **Sao chép liên kết gửi** (Copy share link), then open it under **Nhận từ liên kết chia sẻ** (Receive from a share link) in QRDrop on the receiving computer.
 
 The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
 
@@ -49,12 +49,12 @@ Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, n�
 
 ### Chọn nơi lưu tệp nhận
 
-- **Đổi thư mục mặc định** lưu lựa chọn cho những lần mở QRDrop sau. Khi chưa đặt, QRDrop dùng thư mục **Tải xuống** của hệ điều hành nếu có.
+- Trong **Cài đặt**, **Đổi thư mục mặc định** lưu lựa chọn cho những lần mở QRDrop sau. Khi chưa đặt, QRDrop dùng thư mục **Tải xuống** của hệ điều hành nếu có.
 - **Chọn thư mục cho phiên này** chỉ đổi nơi lưu của phiên nhận hiện tại. Tắt nhận tệp sẽ đưa lựa chọn về thư mục mặc định.
 
 ### Gửi tệp từ máy tính
 
-Trong cửa sổ QRDrop đang bật nhận, chọn **Chọn tệp để gửi**. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
+Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi**. Bạn có thể làm việc này khi nhận tệp đang tắt. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
 
 ### Kiểm thử bản phát triển
 
