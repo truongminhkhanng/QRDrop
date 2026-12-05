@@ -95,7 +95,10 @@ fn is_portable_segment(segment: &str) -> bool {
 
     let stem = segment.split('.').next().unwrap_or_default().trim_end();
     let stem = stem.to_ascii_uppercase();
-    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") {
+    if matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return false;
     }
 
