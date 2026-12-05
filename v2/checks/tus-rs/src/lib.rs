@@ -20,7 +20,7 @@ use tower::ServiceExt;
 mod lan;
 mod publish;
 
-pub use lan::{LanReceiver, PendingManifest};
+pub use lan::{LanReceiver, PendingManifest, WebAssets};
 pub use publish::publish_verified;
 
 const GRANT_BYTES: usize = 32;
