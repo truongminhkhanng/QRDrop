@@ -2,13 +2,15 @@
 set -euo pipefail
 binary=$1
 dist=$2
+version=$3
+bundle_version=${version%%[-+]*}
 mkdir -p "$dist"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 app="$root/QRDrop V2.app"
 mkdir -p "$app/Contents/MacOS"
 install -m 0755 "$binary" "$app/Contents/MacOS/QRDrop"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -18,8 +20,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>com.qrdrop.app.v2</string>
   <key>CFBundleExecutable</key><string>QRDrop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.0.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>$bundle_version</string>
+  <key>CFBundleVersion</key><string>$bundle_version</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSLocalNetworkUsageDescription</key><string>QRDrop uses the local network to send and receive files.</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -33,7 +35,7 @@ hdiutil create -volname "QRDrop V2" -srcfolder "$root" -format UDZO "$dist/QRDro
 mkdir "$dist/mount"
 hdiutil attach -readonly -nobrowse -mountpoint "$dist/mount" "$dist/QRDrop-V2-macOS-arm64.dmg"
 trap 'hdiutil detach "$dist/mount" || true; rm -rf "$root"' EXIT
-"$dist/mount/QRDrop V2.app/Contents/MacOS/QRDrop" --version | grep -Fx 'QRDrop 2.0.0-alpha.0'
+"$dist/mount/QRDrop V2.app/Contents/MacOS/QRDrop" --version | grep -Fx "QRDrop $version"
 hdiutil detach "$dist/mount"
 rmdir "$dist/mount"
 trap 'rm -rf "$root"' EXIT

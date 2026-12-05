@@ -122,10 +122,18 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable build --locked --release
       - run: cargo +stable test --locked --release
+      - name: Read desktop package version
+        shell: pwsh
+        run: |
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @((ConvertFrom-Json -InputObject $metadata).packages | Where-Object { $_.name -eq 'qrdrop-desktop' })
+          if ($version.Count -ne 1) { throw 'Expected one desktop package.' }
+          "QRDROP_PACKAGE_VERSION=$($version[0].version)" >> $env:GITHUB_ENV
       - if: runner.os == 'Linux'
         name: Build and install Ubuntu package
         run: |
-          bash ../../packaging/linux.sh target/release/qrdrop-desktop dist
+          bash ../../packaging/linux.sh target/release/qrdrop-desktop dist "$QRDROP_PACKAGE_VERSION"
           sudo apt-get install -y ./dist/QRDrop-V2-Ubuntu-amd64.deb
       - if: runner.os == 'Linux'
         name: Launch native desktop and capture receive-off window
@@ -175,7 +183,7 @@ jobs:
           }
           $dist = Join-Path $PWD "dist"
           $binary = Join-Path $PWD "target/release/qrdrop-desktop.exe"
-          & $compiler "/DBinary=$binary" "/O$dist" "../../packaging/windows.iss"
+          & $compiler "/DBinary=$binary" "/DAppSemVer=$env:QRDROP_PACKAGE_VERSION" "/O$dist" "../../packaging/windows.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $smoke = Join-Path $env:RUNNER_TEMP "QRDrop-v2-install-smoke"
           $install = Start-Process -Wait -PassThru -FilePath (Join-Path $dist "QRDrop-V2-Windows-x64.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", ('/DIR="{0}"' -f $smoke))
@@ -183,7 +191,7 @@ jobs:
           if ((Get-FileHash $binary).Hash -ne (Get-FileHash (Join-Path $smoke "QRDrop.exe")).Hash) { throw "Installed executable mismatch." }
       - if: runner.os == 'macOS'
         name: Build and test macOS disk image
-        run: bash ../../packaging/macos.sh target/release/qrdrop-desktop dist
+        run: bash ../../packaging/macos.sh target/release/qrdrop-desktop dist "$QRDROP_PACKAGE_VERSION"
       - name: Record installer SHA-256
         shell: pwsh
         run: |

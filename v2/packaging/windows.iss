@@ -1,7 +1,7 @@
 [Setup]
 AppId=com.qrdrop.app.v2
 AppName=QRDrop V2
-AppVersion=2.0.0-alpha.0
+AppVersion={#AppSemVer}
 DefaultDirName={localappdata}\Programs\QRDrop V2
 DefaultGroupName=QRDrop V2
 UninstallDisplayIcon={app}\QRDrop.exe

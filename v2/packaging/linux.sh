@@ -2,14 +2,16 @@
 set -euo pipefail
 binary=$1
 dist=$2
+version=$3
+deb_version=${version/-/\~}
 mkdir -p "$dist"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications"
 install -m 0755 "$binary" "$root/usr/bin/qrdrop-v2"
-cat > "$root/DEBIAN/control" <<'CONTROL'
+cat > "$root/DEBIAN/control" <<CONTROL
 Package: qrdrop-v2
-Version: 2.0.0~alpha.0
+Version: $deb_version
 Architecture: amd64
 Maintainer: QRDrop
 Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0
@@ -29,5 +31,5 @@ DESKTOP
 dpkg-deb --root-owner-group --build "$root" "$dist/QRDrop-V2-Ubuntu-amd64.deb"
 mkdir "$dist/smoke"
 dpkg-deb -x "$dist/QRDrop-V2-Ubuntu-amd64.deb" "$dist/smoke"
-"$dist/smoke/usr/bin/qrdrop-v2" --version | grep -Fx 'QRDrop 2.0.0-alpha.0'
+"$dist/smoke/usr/bin/qrdrop-v2" --version | grep -Fx "QRDrop $version"
 rm -rf "$dist/smoke"
