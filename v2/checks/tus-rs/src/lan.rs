@@ -899,3 +899,6 @@ mod tests {
 
 #[cfg(test)]
 mod benchmark;
+
+#[cfg(test)]
+mod browser;
