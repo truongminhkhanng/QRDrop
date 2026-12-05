@@ -34,6 +34,7 @@ struct Desktop {
     address: Option<Ipv4Addr>,
     folder: Option<PathBuf>,
     settings: Settings,
+    settings_open: bool,
     default_folder: Option<PathBuf>,
     snapshot: Snapshot,
     qr: Option<TextureHandle>,
@@ -66,6 +67,7 @@ impl Desktop {
             addresses,
             folder: default_folder.clone(),
             settings,
+            settings_open: false,
             default_folder,
             snapshot: Snapshot::default(),
             qr: None,
@@ -101,7 +103,7 @@ impl Desktop {
                         self.qr_url.clone_from(&snapshot.qr_url);
                     }
                     if !snapshot.enabled {
-                        if self.snapshot.enabled {
+                        if self.snapshot.receiving {
                             self.folder.clone_from(&self.default_folder);
                         }
                         self.share_qr = None;
@@ -137,11 +139,165 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive_events(context);
+        let green = egui::Color32::from_rgb(24, 91, 60);
+        egui::TopBottomPanel::bottom("actions").show(context, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if self.snapshot.enabled {
+                    let text = if self.snapshot.receiving { "Tắt nhận tệp" } else { "Dừng chia sẻ" };
+                    if ui.add_enabled(!self.busy, egui::Button::new(text)).clicked() {
+                        self.request(Command::Disable);
+                    }
+                } else {
+                    let ready = self.address.is_some()
+                        && self.folder.as_ref().is_some_and(|path| path.is_dir())
+                        && !self.busy;
+                    let receive = egui::Button::new(egui::RichText::new("Bật nhận tệp").color(egui::Color32::WHITE))
+                        .fill(green);
+                    if ui.add_enabled(ready, receive).clicked() {
+                        if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
+                            self.request(Command::Enable { address, folder });
+                        }
+                    }
+                }
+                if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.pending.is_none() && !self.snapshot.approved && self.share_qr.is_none() && !self.sharing, egui::Button::new("Làm mới QR")).clicked() {
+                    if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
+                        self.request(Command::Refresh { address, folder });
+                    }
+                }
+                if ui.button("Cài đặt").clicked() {
+                    self.settings_open = true;
+                }
+            });
+            ui.add_space(8.0);
+        });
+
         egui::CentralPanel::default().show(context, |ui| {
-            ui.heading("Nhận tệp");
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.label("Mạng nội bộ");
+            ui.heading("QRDrop");
+            ui.label("Mạng nội bộ");
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        if self.snapshot.receiving {
+                            if let Some(pending) = &self.snapshot.pending {
+                                ui.heading("Yêu cầu gửi tệp");
+                                ui.label(format!("Điện thoại muốn gửi {} tệp.", pending.files.len()));
+                                egui::ScrollArea::vertical().id_salt("pending").max_height(140.0).show(ui, |ui| {
+                                    for (path, bytes) in &pending.files {
+                                        ui.label(format!("{path} ({bytes} byte)"));
+                                    }
+                                });
+                                ui.label(format!("Còn {} giây để cho phép.", pending.time_left.as_secs() + 1));
+                                if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
+                                    self.request(Command::Approve);
+                                }
+                            } else if self.snapshot.approved {
+                                ui.heading("Đang nhận tệp");
+                                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
+                            } else if let Some(qr) = &self.qr {
+                                ui.heading("Quét mã QR để gửi tệp");
+                                ui.image((qr.id(), egui::vec2(240.0, 240.0)));
+                                ui.label("Dùng camera điện thoại quét mã.");
+                            } else {
+                                ui.heading("Mã QR đã hết hạn");
+                                ui.label("Chọn Làm mới QR để tạo mã mới.");
+                            }
+                        } else {
+                            ui.heading("Đang tắt nhận tệp");
+                            ui.label("Bật nhận tệp để tạo mã QR kết nối điện thoại.");
+                        }
+                        ui.add_space(8.0);
+                    });
+                });
+                ui.add_space(12.0);
+
+                ui.label("Thư mục nhận phiên này");
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!self.snapshot.receiving && !self.busy, egui::Button::new("Chọn thư mục cho phiên này")).clicked() {
+                        if let Some(folder) = choose_folder(self.folder.as_deref()) {
+                            self.folder = Some(folder);
+                            self.message = None;
+                        }
+                    }
+                    folder_label(ui, self.folder.as_deref());
+                });
+                if self.folder.as_ref().is_some_and(|path| !path.is_dir()) {
+                    ui.label("Thư mục nhận không còn khả dụng. Hãy chọn thư mục khác.");
+                }
+                ui.separator();
+
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(self.address.is_some() && !self.sharing && !self.busy, egui::Button::new("Chọn tệp để gửi")).clicked() {
+                        if let (Some(address), Some(files)) = (self.address, rfd::FileDialog::new().pick_files()) {
+                            self.sharing = self.commands.send(Command::Share { address, files }).is_ok();
+                        }
+                    }
+                    if let Some(url) = &self.share_url {
+                        if ui.button("Sao chép liên kết gửi").clicked() {
+                            context.copy_text(url.clone());
+                        }
+                    }
+                });
+                if self.address.is_none() {
+                    ui.label("Chưa có kết nối mạng nội bộ. Kiểm tra kết nối trong Cài đặt.");
+                }
+                if self.sharing {
+                    ui.label("Đang chuẩn bị tệp để gửi…");
+                }
+                if let Some(qr) = &self.share_qr {
+                    ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
+                    ui.image((qr.id(), egui::vec2(210.0, 210.0)));
+                }
+                ui.collapsing("Nhận từ liên kết chia sẻ", |ui| {
+                    ui.label("Liên kết chia sẻ");
+                    ui.add(egui::TextEdit::singleline(&mut self.peer_link).password(true));
+                    if ui.add_enabled(!self.busy && !self.peer_link.trim().is_empty(), egui::Button::new("Mở liên kết")).clicked() {
+                        self.request(Command::OpenPeer(self.peer_link.clone()));
+                    }
+                    let mut selected = None;
+                    egui::ScrollArea::vertical().id_salt("peer-files").max_height(120.0).show(ui, |ui| {
+                        for (index, file) in self.peer_files.iter().enumerate() {
+                            if ui.add_enabled(!self.busy && self.folder.is_some(), egui::Button::new(format!("Lưu {file}"))).clicked() {
+                                selected = Some(index);
+                            }
+                        }
+                    });
+                    if let (Some(file), Some(folder)) = (selected, self.folder.clone()) {
+                        self.request(Command::SavePeer { file, folder });
+                        self.downloading = self.busy;
+                    }
+                    if self.downloading && ui.button("Hủy tải tệp").clicked() {
+                        self.request(Command::CancelPeer);
+                    }
+                });
+                if let Some(message) = self.message {
+                    ui.label(message);
+                }
+                ui.add_space(12.0);
+                ui.weak("Kết nối HTTP chưa mã hóa. Chỉ dùng trên mạng bạn tin cậy.");
+            });
+        });
+
+        if self.settings_open {
+            let mut open = self.settings_open;
+            egui::Window::new("Cài đặt").open(&mut open).collapsible(false).show(context, |ui| {
+                ui.label("Thư mục nhận mặc định");
+                folder_label(ui, self.default_folder.as_deref());
+                if ui.add_enabled(!self.snapshot.receiving && !self.busy, egui::Button::new("Đổi thư mục mặc định")).clicked() {
+                    if let Some(folder) = choose_folder(self.default_folder.as_deref()) {
+                        match self.settings.save_default_folder(&folder) {
+                            Ok(folder) => {
+                                self.default_folder = Some(folder.clone());
+                                self.folder = Some(folder);
+                                self.message = Some("Đã lưu thư mục nhận mặc định.");
+                            }
+                            Err(_) => self.message = Some("Chưa lưu được thư mục mặc định. Kiểm tra quyền truy cập và thử lại."),
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label("Kết nối mạng");
                 ui.add_enabled_ui(!self.snapshot.enabled && !self.busy, |ui| {
                     egui::ComboBox::from_id_salt("lan-address")
                         .selected_text(self.address.map_or_else(|| "Chưa có kết nối".into(), |ip| ip.to_string()))
@@ -150,129 +306,19 @@ impl eframe::App for Desktop {
                                 ui.selectable_value(&mut self.address, Some(*ip), ip.to_string());
                             }
                         });
-                    if ui.button("Làm mới").clicked() {
+                    if ui.button("Kiểm tra lại mạng").clicked() {
                         self.addresses = lan_addresses();
                         if self.address.is_none_or(|ip| !self.addresses.contains(&ip)) {
                             self.address = self.addresses.first().copied();
                         }
                     }
                 });
-            });
-            let can_choose = !self.snapshot.enabled && !self.busy;
-            ui.label("Thư mục nhận mặc định");
-            ui.horizontal(|ui| {
-                if ui.add_enabled(can_choose, egui::Button::new("Đổi thư mục mặc định")).clicked() {
-                    if let Some(folder) = choose_folder(self.default_folder.as_deref()) {
-                        match self.settings.save_default_folder(&folder) {
-                            Ok(folder) => {
-                                self.default_folder = Some(folder.clone());
-                                self.folder = Some(folder);
-                                self.message = Some("Đã lưu thư mục nhận mặc định.");
-                            }
-                            Err(_) => {
-                                self.message = Some("Chưa lưu được thư mục mặc định. Kiểm tra quyền truy cập và thử lại.");
-                            }
-                        }
-                    }
-                }
-                folder_label(ui, self.default_folder.as_deref());
-            });
-            ui.label("Thư mục nhận phiên này");
-            ui.horizontal(|ui| {
-                if ui.add_enabled(can_choose, egui::Button::new("Chọn thư mục cho phiên này")).clicked() {
-                    if let Some(folder) = choose_folder(self.folder.as_deref()) {
-                        self.folder = Some(folder);
-                        self.message = None;
-                    }
-                }
-                folder_label(ui, self.folder.as_deref());
-            });
-            if self.folder.as_ref().is_some_and(|path| !path.is_dir()) {
-                ui.label("Thư mục nhận không còn khả dụng. Hãy chọn thư mục khác.");
-            }
-            if let Some(message) = self.message {
-                ui.label(message);
-            }
-            ui.add_space(20.0);
-
-            ui.collapsing("Nhận từ liên kết chia sẻ", |ui| {
-                ui.label("Liên kết chia sẻ");
-                ui.add(egui::TextEdit::singleline(&mut self.peer_link).password(true));
-                if ui.add_enabled(!self.busy && !self.peer_link.trim().is_empty(), egui::Button::new("Mở liên kết")).clicked() {
-                    self.request(Command::OpenPeer(self.peer_link.clone()));
-                }
-                let mut selected = None;
-                for (index, file) in self.peer_files.iter().enumerate() {
-                    if ui.add_enabled(!self.busy && self.folder.is_some(), egui::Button::new(format!("Lưu {file}"))).clicked() {
-                        selected = Some(index);
-                    }
-                }
-                if let (Some(file), Some(folder)) = (selected, self.folder.clone()) {
-                    self.request(Command::SavePeer { file, folder });
-                    self.downloading = self.busy;
-                }
-                if self.downloading && ui.button("Hủy tải tệp").clicked() {
-                    self.request(Command::CancelPeer);
+                if ui.button("Xong").clicked() {
+                    self.settings_open = false;
                 }
             });
-
-            if !self.snapshot.enabled {
-                ui.label("Bật nhận tệp để tạo mã QR.");
-                let ready = self.address.is_some() && self.folder.as_ref().is_some_and(|path| path.is_dir()) && !self.busy;
-                if ui.add_enabled(ready, egui::Button::new("Bật nhận tệp")).clicked() {
-                    if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
-                        self.request(Command::Enable { address, folder });
-                    }
-                }
-                return;
-            }
-
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!self.sharing && !self.busy, egui::Button::new("Chọn tệp để gửi")).clicked() {
-                    if let Some(files) = rfd::FileDialog::new().pick_files() {
-                        self.sharing = self.commands.send(Command::Share(files)).is_ok();
-                    }
-                }
-                if let Some(url) = &self.share_url {
-                    if ui.button("Sao chép liên kết gửi").clicked() {
-                        context.copy_text(url.clone());
-                    }
-                }
-                if self.share_qr.is_some() && ui.button("Ẩn mã gửi").clicked() {
-                    self.share_qr = None;
-                }
-            });
-            if self.sharing {
-                ui.label("Đang chuẩn bị tệp để gửi…");
-            }
-            if let Some(qr) = &self.share_qr {
-                ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
-                ui.image((qr.id(), egui::vec2(210.0, 210.0)));
-            }
-            if let Some(pending) = &self.snapshot.pending {
-                ui.label(format!("Điện thoại muốn gửi {} tệp.", pending.files.len()));
-                egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                    for (path, bytes) in &pending.files {
-                        ui.label(format!("{path} ({bytes} byte)"));
-                    }
-                });
-                ui.label(format!("Còn {} giây để cho phép.", pending.time_left.as_secs() + 1));
-                if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
-                    self.request(Command::Approve);
-                }
-            } else if self.snapshot.approved {
-                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
-            } else if let Some(qr) = self.qr.as_ref().filter(|_| self.share_qr.is_none()) {
-                ui.label("Dùng camera điện thoại quét mã QR.");
-                ui.image((qr.id(), egui::vec2(240.0, 240.0)));
-            } else if self.share_qr.is_none() {
-                ui.label("Mã QR đã hết hạn. Hãy tắt rồi bật lại nhận tệp.");
-            }
-            ui.add_space(16.0);
-            if ui.add_enabled(!self.busy, egui::Button::new("Tắt nhận tệp")).clicked() {
-                self.request(Command::Disable);
-            }
-        });
+            self.settings_open &= open;
+        }
     }
 }
 
