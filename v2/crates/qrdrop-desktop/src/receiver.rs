@@ -1,0 +1,123 @@
+use std::{
+    net::Ipv4Addr,
+    path::PathBuf,
+    sync::mpsc::Sender,
+    time::Duration,
+};
+
+use eframe::egui::Context;
+use qrdrop_tus_rs_check::{LanReceiver, PendingManifest, WebAssets};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+const WEB: WebAssets = WebAssets {
+    module: include_bytes!("../../qrdrop-web/bundle/qrdrop_web.js"),
+    wasm: include_bytes!("../../qrdrop-web/bundle/qrdrop_web_bg.wasm"),
+};
+
+pub enum Command {
+    Enable { address: Ipv4Addr, folder: PathBuf },
+    Approve,
+    Disable,
+    Shutdown,
+}
+
+pub enum Event {
+    Snapshot(Snapshot),
+    Ready(Option<&'static str>),
+}
+
+#[derive(Default)]
+pub struct Snapshot {
+    pub enabled: bool,
+    pub qr_url: Option<String>,
+    pub pending: Option<PendingManifest>,
+    pub approved: bool,
+    pub saved: usize,
+    pub expected: usize,
+}
+
+pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, context: Context) {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+    let Ok(runtime) = runtime else {
+        let _ = events.send(Event::Ready(Some("Không thể mở QRDrop. Hãy thử mở lại ứng dụng.")));
+        context.request_repaint();
+        return;
+    };
+    runtime.block_on(async move {
+        let mut running = None;
+        let mut approved = false;
+        let mut expected = 0;
+        let mut timer = tokio::time::interval(Duration::from_millis(350));
+        loop {
+            let message = tokio::select! {
+                command = commands.recv() => {
+                    match command {
+                        Some(Command::Enable { address, folder }) if running.is_none() => {
+                            match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
+                                Ok(listener) => { running = Some(listener); approved = false; expected = 0; None }
+                                Err(_) => Some("Không thể bật nhận tệp. Kiểm tra mạng nội bộ và thư mục nhận."),
+                            }
+                        }
+                        Some(Command::Approve) => {
+                            if let Some(listener) = &running {
+                                if let Some(pending) = listener.pending().await {
+                                    if listener.approve().await.is_ok() {
+                                        approved = true;
+                                        expected = pending.files.len();
+                                        None
+                                    } else {
+                                        Some("Yêu cầu đã hết hạn. Hãy bật lại chế độ nhận tệp.")
+                                    }
+                                } else {
+                                    Some("Yêu cầu đã hết hạn. Hãy bật lại chế độ nhận tệp.")
+                                }
+                            } else {
+                                Some("Hãy bật nhận tệp trước.")
+                            }
+                        }
+                        Some(Command::Disable) => {
+                            if let Some(listener) = running.take() {
+                                let _ = listener.disable().await;
+                            }
+                            None
+                        }
+                        Some(Command::Shutdown) | None => break,
+                        Some(Command::Enable { .. }) => None,
+                    }
+                }
+                _ = timer.tick(), if running.is_some() => {
+                    send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
+                    continue;
+                }
+            };
+            send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
+            let _ = events.send(Event::Ready(message));
+            context.request_repaint();
+        }
+        if let Some(listener) = running {
+            let _ = listener.disable().await;
+        }
+    });
+}
+
+async fn send_snapshot(
+    events: &Sender<Event>,
+    context: &Context,
+    running: Option<&LanReceiver>,
+    approved: bool,
+    expected: usize,
+) {
+    let mut snapshot = Snapshot::default();
+    if let Some(listener) = running {
+        snapshot = Snapshot {
+            enabled: true,
+            qr_url: listener.qr_url().await,
+            pending: listener.pending().await,
+            approved,
+            saved: listener.saved_count(),
+            expected,
+        };
+    }
+    let _ = events.send(Event::Snapshot(snapshot));
+    context.request_repaint();
+}
