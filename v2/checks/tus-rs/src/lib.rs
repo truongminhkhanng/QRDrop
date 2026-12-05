@@ -142,21 +142,25 @@ impl Receiver {
                 })
                 .collect::<io::Result<Vec<_>>>()?
         };
+        let uploads = uploads.clone();
         let contents = stream::iter(locations.into_iter().enumerate())
-            .then(|(index, location)| async move {
-                let range = layout.range(index as u64).unwrap();
-                let request = Request::builder()
-                    .method(Method::GET)
-                    .uri(location.to_str().map_err(io::Error::other)?)
-                    .header("tus-resumable", "1.0.0")
-                    .body(Body::empty())
-                    .map_err(io::Error::other)?;
-                let response = uploads.clone().oneshot(request).await.unwrap();
-                let length = numeric_header::<u64>(response.headers(), "content-length");
-                if response.status() != StatusCode::OK || length != Some(range.end - range.start) {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "upload chunk is incomplete"));
+            .then(move |(index, location)| {
+                let uploads = uploads.clone();
+                async move {
+                    let range = layout.range(index as u64).unwrap();
+                    let request = Request::builder()
+                        .method(Method::GET)
+                        .uri(location.to_str().map_err(io::Error::other)?)
+                        .header("tus-resumable", "1.0.0")
+                        .body(Body::empty())
+                        .map_err(io::Error::other)?;
+                    let response = uploads.clone().oneshot(request).await.unwrap();
+                    let length = numeric_header::<u64>(response.headers(), "content-length");
+                    if response.status() != StatusCode::OK || length != Some(range.end - range.start) {
+                        return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "upload chunk is incomplete"));
+                    }
+                    Ok(response.into_body().into_data_stream().map_err(io::Error::other))
                 }
-                Ok(response.into_body().into_data_stream().map_err(io::Error::other))
             })
             .try_flatten();
         let result = publish_verified(contents, expected, destination).await;
