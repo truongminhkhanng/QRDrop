@@ -4,7 +4,6 @@ use std::{
     collections::HashSet,
     io,
     net::{Ipv4Addr, SocketAddr},
-    num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -33,7 +32,7 @@ use tus_protocol::{
 };
 
 use crate::download::{self, SharedDownload};
-use crate::{CHUNK_BYTES, GRANT_BYTES, Receiver, decode_bearer, random_secret, secret_text};
+use crate::{GRANT_BYTES, Receiver, TransferProfile, decode_bearer, random_secret, secret_text};
 use subtle::ConstantTimeEq;
 
 const REQUEST_ID: u64 = 1;
@@ -145,6 +144,18 @@ impl LanReceiver {
         destination: Option<&Path>,
         receiving: bool,
     ) -> io::Result<Self> {
+        Self::bind_profile(ip, staging_root, loopback, web, destination, receiving, TransferProfile::default()).await
+    }
+
+    async fn bind_profile(
+        ip: Ipv4Addr,
+        staging_root: &Path,
+        loopback: bool,
+        web: Option<WebAssets>,
+        destination: Option<&Path>,
+        receiving: bool,
+        profile: TransferProfile,
+    ) -> io::Result<Self> {
         if !(ip.is_private() || loopback && ip.is_loopback()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "select a private LAN address"));
         }
@@ -159,9 +170,9 @@ impl LanReceiver {
         let protocol = ProtocolHandle::new(
             Config::all_extensions()
                 .with_base_path("/files")
-                .with_max_size(u64::from(CHUNK_BYTES.get()))
-                .with_max_chunk_size(u64::from(CHUNK_BYTES.get()))
-                .with_max_intake_buffer(u64::from(CHUNK_BYTES.get())),
+                .with_max_size(u64::from(profile.chunk_bytes.get()))
+                .with_max_chunk_size(u64::from(profile.chunk_bytes.get()))
+                .with_max_intake_buffer(u64::from(profile.chunk_bytes.get())),
             FileStorage::new(staging.path().join("storage")).await.map_err(io::Error::other)?,
             FileStateStore::new(staging.path().join("state")).await.map_err(io::Error::other)?,
             FileLocker::new(staging.path().join("locks")).await.map_err(io::Error::other)?,
@@ -169,7 +180,7 @@ impl LanReceiver {
         );
         let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
             .map_err(io::Error::other)?;
-        let receiver = Arc::new(Receiver::new(NonZeroUsize::new(4).unwrap()));
+        let receiver = Arc::new(Receiver::with_profile(profile));
         let state = Arc::new(LanState {
             address,
             origin: format!("http://{address}"),
@@ -400,7 +411,7 @@ async fn join(
         return StatusCode::CONFLICT.into_response();
     }
     *pairing = Pairing::Pending { ticket, expires: now + APPROVAL_TIMEOUT, files };
-    (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: CHUNK_BYTES.get() })).into_response()
+    (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: state.receiver.chunk_bytes.get() })).into_response()
 }
 
 async fn status(
@@ -639,3 +650,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }
+
+#[cfg(test)]
+mod benchmark;

@@ -1,0 +1,79 @@
+name: QRDrop TCP comparison
+on:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Include large files, 1,000 files and the chunk/concurrency sweep
+        type: boolean
+        default: false
+  push:
+    branches: [rewrite/rust-native-v2]
+    paths:
+      - '.github/workflows/qrdrop-v2-benchmark.yml'
+      - 'v2/checks/tus-rs/src/lan/benchmark.rs'
+      - 'src-tauri/tests/receiver.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - name: Compile both receiver harnesses
+        run: |
+          mkdir -p mobile-dist benchmark-results
+          cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --no-default-features --test receiver --no-run
+          cargo +stable test --locked --release --manifest-path v2/checks/tus-rs/Cargo.toml --lib --no-run
+      - name: Compare verified receives
+        env:
+          FULL: ${{ inputs.full }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$PWD/benchmark-results"
+          {
+            uname -a
+            lscpu
+            df -T /tmp
+            rustc +stable --version
+          } > "$report/runner.txt"
+          measure() {
+            local case_name=$1 engine=$2
+            shift 2
+            /usr/bin/time -v -o "$report/$case_name-$engine.resources.txt" "$@" \
+              | tee "$report/$case_name-$engine.log" \
+              | sed -n 's/^QRDROP_BENCH //p' >> "$report/transfer.jsonl"
+            test -s "$report/$case_name-$engine.log"
+            grep -q '^QRDROP_BENCH ' "$report/$case_name-$engine.log"
+          }
+          compare() {
+            local bytes=$1 files=$2 name=$3
+            export QRDROP_BENCH_BYTES="$bytes" QRDROP_BENCH_FILES="$files"
+            measure "$name" v1 cargo +stable test --locked --release --manifest-path src-tauri/Cargo.toml --no-default-features --test receiver tcp_upload_v1_benchmark -- --ignored --nocapture
+            measure "$name" v2 cargo +stable test --locked --release --manifest-path v2/checks/tus-rs/Cargo.toml --lib tcp_upload_v2_benchmark -- --ignored --nocapture
+          }
+          compare 10485760 1 10mib
+          compare 4096 100 100-small
+          if [[ "$FULL" == true ]]; then
+            compare 104857600 1 100mib
+            compare 1073741824 1 1gib
+            compare 5368709120 1 5gib
+            compare 4096 1000 1000-small
+            compare 104857600 4 four-large
+            export QRDROP_BENCH_BYTES=536870912 QRDROP_BENCH_FILES=1
+            for chunk in 2 4 8 16 32; do
+              for parallel in 1 2 4 8 16; do
+                export QRDROP_BENCH_CHUNK_MIB="$chunk" QRDROP_BENCH_CONCURRENCY="$parallel"
+                measure "grid-$chunk-$parallel" v2 cargo +stable test --locked --release --manifest-path v2/checks/tus-rs/Cargo.toml --lib tcp_upload_v2_benchmark -- --ignored --nocapture
+              done
+            done
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qrdrop-tcp-benchmark
+          path: benchmark-results/

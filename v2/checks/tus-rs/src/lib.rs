@@ -1,6 +1,6 @@
 //! Receiver-side admission for a single QRDrop upload session.
 
-use std::{collections::HashMap, io, num::NonZeroU32, path::Path, sync::Arc, time::Duration};
+use std::{collections::HashMap, io, num::{NonZeroU32, NonZeroUsize}, path::Path, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -12,7 +12,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{StreamExt, TryStreamExt, stream};
-use qrdrop_core::{Approval, ApprovalError, ChunkLayout, MIB, Manifest};
+use qrdrop_core::{Approval, ApprovalError, BENCHMARK_CHUNK_SIZES, BENCHMARK_CONCURRENCY, ChunkLayout, MIB, Manifest};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tower::ServiceExt;
@@ -30,6 +30,30 @@ use publish::{Destination, publish_at};
 const GRANT_BYTES: usize = 32;
 const CHUNK_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
 
+#[derive(Clone, Copy, Debug)]
+pub struct TransferProfile {
+    chunk_bytes: NonZeroU32,
+    concurrency: NonZeroUsize,
+}
+
+impl TransferProfile {
+    pub fn new(chunk_bytes: u32, concurrency: usize) -> Option<Self> {
+        if !BENCHMARK_CHUNK_SIZES.contains(&chunk_bytes) || !BENCHMARK_CONCURRENCY.contains(&concurrency) {
+            return None;
+        }
+        Some(Self {
+            chunk_bytes: NonZeroU32::new(chunk_bytes)?,
+            concurrency: NonZeroUsize::new(concurrency)?,
+        })
+    }
+}
+
+impl Default for TransferProfile {
+    fn default() -> Self {
+        Self { chunk_bytes: CHUNK_BYTES, concurrency: NonZeroUsize::new(4).unwrap() }
+    }
+}
+
 #[derive(Default)]
 struct Uploads {
     by_chunk: HashMap<(usize, u64), HeaderValue>,
@@ -39,6 +63,7 @@ struct Uploads {
 pub struct Receiver {
     state: RwLock<Session>,
     requests: Semaphore,
+    chunk_bytes: NonZeroU32,
     uploads: Mutex<Uploads>,
 }
 
@@ -55,10 +80,15 @@ pub enum GrantError {
 }
 
 impl Receiver {
-    pub fn new(concurrency: std::num::NonZeroUsize) -> Self {
+    pub fn new(concurrency: NonZeroUsize) -> Self {
+        Self::with_profile(TransferProfile { chunk_bytes: CHUNK_BYTES, concurrency })
+    }
+
+    pub fn with_profile(profile: TransferProfile) -> Self {
         Self {
             state: RwLock::default(),
-            requests: Semaphore::new(concurrency.get().min(16)),
+            requests: Semaphore::new(profile.concurrency.get().min(16)),
+            chunk_bytes: profile.chunk_bytes,
             uploads: Mutex::default(),
         }
     }
@@ -145,7 +175,7 @@ impl Receiver {
             io::Error::new(io::ErrorKind::NotFound, "file is not in the approved manifest")
         })?;
 
-        let layout = ChunkLayout::new(expected.bytes, CHUNK_BYTES);
+        let layout = ChunkLayout::new(expected.bytes, self.chunk_bytes);
         let locations = {
             let registered = self.uploads.lock().await;
             (0..layout.count())
@@ -268,7 +298,7 @@ async fn create_chunk(
     let Some(range) = manifest
         .files()
         .get(file)
-        .and_then(|file| ChunkLayout::new(file.bytes, CHUNK_BYTES).range(chunk))
+        .and_then(|file| ChunkLayout::new(file.bytes, receiver.chunk_bytes).range(chunk))
     else {
         return StatusCode::NOT_FOUND.into_response();
     };

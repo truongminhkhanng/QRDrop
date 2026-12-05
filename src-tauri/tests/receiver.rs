@@ -28,7 +28,10 @@ impl Harness {
         self.request(Method::PUT,&format!("/api/files/{id}/chunks")).bearer_auth(grant).header("content-type","application/octet-stream").header("x-qrdrop-offset",offset).header("x-qrdrop-length",data.len()).header("x-qrdrop-sha256",hex::encode(Sha256::digest(data))).body(data.to_vec()).send().await.expect("chunk request")
     }
     async fn finish(&self, grant: &str, attempt: &str, id: &str, data: &[u8]) {
-        let response=self.request(Method::POST,&format!("/api/files/{id}/finish")).bearer_auth(grant).json(&json!({"sha256":hex::encode(Sha256::digest(data))})).send().await.expect("finish");
+        self.finish_digest(grant, attempt, id, &hex::encode(Sha256::digest(data))).await;
+    }
+    async fn finish_digest(&self, grant: &str, attempt: &str, id: &str, digest: &str) {
+        let response=self.request(Method::POST,&format!("/api/files/{id}/finish")).bearer_auth(grant).json(&json!({"sha256":digest})).send().await.expect("finish");
         assert_eq!(response.status(),StatusCode::ACCEPTED);
         for _ in 0..500 {
             let status=self.status(attempt).await;
@@ -364,4 +367,51 @@ async fn stop_receiving_preserves_completed_files_and_cleans_incomplete_data() {
     let next = h.manager.start_at("127.0.0.1:0".parse().expect("address"), true).await.expect("new QR");
     assert_ne!(next.session_id, session.id);
     h.manager.stop_receiving().await.expect("stop next");
+}
+
+#[tokio::test]
+#[ignore = "opt-in TCP benchmark"]
+async fn tcp_upload_v1_benchmark() {
+    let param = |name: &str, default: u64| {
+        std::env::var(name).ok().map_or(default, |value| value.parse().expect("numeric benchmark input"))
+    };
+    let size = param("QRDROP_BENCH_BYTES", 10 * 1024 * 1024);
+    let count = param("QRDROP_BENCH_FILES", 1) as usize;
+    let h = Harness::new().await;
+    let chunk = qrdrop_lib::config::CHUNK_BYTES as usize;
+    let payload = vec![0xA5; chunk];
+    let mut digest = Sha256::new();
+    let mut remaining = size;
+    while remaining != 0 {
+        let length = remaining.min(chunk as u64) as usize;
+        digest.update(&payload[..length]);
+        remaining -= length as u64;
+    }
+    let digest = hex::encode(digest.finalize());
+    let names: Vec<_> = (0..count).map(|index| format!("fixture-{index}.bin")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), size)).collect();
+
+    let started = std::time::Instant::now();
+    let connected = h.request_transfer(&files).await;
+    let attempt = connected["attempt_token"].as_str().unwrap();
+    let approved = h.accept(attempt).await;
+    let grant = approved["grant"].as_str().unwrap();
+    for file in approved["files"].as_array().unwrap() {
+        let id = file["id"].as_str().unwrap();
+        let mut offset = 0;
+        while offset < size {
+            let length = (size - offset).min(chunk as u64) as usize;
+            let received = h.chunk(grant, id, offset, &payload[..length]).await;
+            assert_eq!(received.status(), StatusCode::OK);
+            offset += length as u64;
+        }
+        h.finish_digest(grant, attempt, id, &digest).await;
+    }
+    let seconds = started.elapsed().as_secs_f64();
+    let total = size * count as u64;
+    println!("QRDROP_BENCH {}", json!({
+        "engine":"v1", "bytes":total, "files":count, "chunk_bytes":chunk,
+        "concurrency":1, "seconds":seconds, "mib_per_second":total as f64 / (1024.0 * 1024.0 * seconds),
+    }));
+    h.stop().await;
 }
