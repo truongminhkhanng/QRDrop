@@ -1,8 +1,10 @@
 //! Shared byte-range geometry for native and WebAssembly transfers.
 
 use std::{num::NonZeroU32, ops::Range};
+mod manifest;
 mod schedule;
 
+pub use manifest::{FileOffer, Manifest, ManifestError, ManifestLimits};
 pub use schedule::{ChunkSchedule, VerifiedRange};
 
 pub const MIB: u32 = 1024 * 1024;
