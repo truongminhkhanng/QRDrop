@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+binary=$1
+dist=$2
+mkdir -p "$dist"
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications"
+install -m 0755 "$binary" "$root/usr/bin/qrdrop-v2"
+cat > "$root/DEBIAN/control" <<'CONTROL'
+Package: qrdrop-v2
+Version: 2.0.0~alpha.0
+Architecture: amd64
+Maintainer: QRDrop
+Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libx11-6, libwayland-client0
+Recommends: xdg-desktop-portal, zenity
+Description: Send files over your local network
+ QRDrop shares files between computers and phones over the local network.
+CONTROL
+cat > "$root/usr/share/applications/qrdrop-v2.desktop" <<'DESKTOP'
+[Desktop Entry]
+Name=QRDrop V2
+Comment=Send and receive files over the local network
+Exec=qrdrop-v2
+Terminal=false
+Type=Application
+Categories=Network;FileTransfer;
+DESKTOP
+dpkg-deb --root-owner-group --build "$root" "$dist/QRDrop-V2-Ubuntu-amd64.deb"
+mkdir "$dist/smoke"
+dpkg-deb -x "$dist/QRDrop-V2-Ubuntu-amd64.deb" "$dist/smoke"
+"$dist/smoke/usr/bin/qrdrop-v2" --version | grep -Fx 'QRDrop 2.0.0-alpha.0'
+rm -rf "$dist/smoke"
