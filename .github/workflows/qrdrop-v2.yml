@@ -1,9 +1,13 @@
-name: QRDrop V2 core
+name: QRDrop V2 build
 on:
   push:
     branches: [rewrite/rust-native-v2]
     paths: [v2/**, .github/workflows/qrdrop-v2.yml]
   workflow_dispatch:
+
+concurrency:
+  group: qrdrop-v2-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -100,6 +104,35 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable generate-lockfile
       - run: cargo +stable build --locked --release
+      - run: cargo +stable test --locked --release
+      - if: runner.os == 'Windows'
+        name: Build and test Windows installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $dist = Join-Path $PWD "dist"
+          $binary = Join-Path $PWD "target/release/qrdrop-desktop.exe"
+          & $compiler "/DBinary=$binary" "/O$dist" "../../packaging/windows.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smoke = Join-Path $env:RUNNER_TEMP "QRDrop-v2-install-smoke"
+          $install = Start-Process -Wait -PassThru -FilePath (Join-Path $dist "QRDrop-V2-Windows-x64.exe") -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", ('/DIR="{0}"' -f $smoke))
+          if ($install.ExitCode -ne 0 -or !(Test-Path (Join-Path $smoke "QRDrop.exe"))) { throw "Install smoke failed." }
+          if ((Get-FileHash $binary).Hash -ne (Get-FileHash (Join-Path $smoke "QRDrop.exe")).Hash) { throw "Installed executable mismatch." }
+      - if: runner.os == 'macOS'
+        name: Build and test macOS disk image
+        run: bash ../../packaging/macos.sh target/release/qrdrop-desktop dist
+      - if: runner.os == 'Linux'
+        name: Build and test Ubuntu package
+        run: bash ../../packaging/linux.sh target/release/qrdrop-desktop dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-v2-installer-${{ matrix.os }}
+          path: v2/crates/qrdrop-desktop/dist/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: qrdrop-v2-desktop-${{ matrix.os }}
