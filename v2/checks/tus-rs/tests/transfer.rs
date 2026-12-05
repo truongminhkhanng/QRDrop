@@ -177,3 +177,67 @@ async fn oversized_patch_preserves_verified_offset() {
     let response = request(&app, "HEAD", url, &[], b"", true).await;
     assert_eq!(response.headers()["upload-offset"], "0");
 }
+
+#[tokio::test]
+async fn receiver_admission_prevents_writes_before_approval_and_after_revocation() {
+    use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+
+    use qrdrop_core::{FileOffer, Manifest, ManifestLimits};
+    use qrdrop_tus_rs_check::Receiver;
+
+    let root = tempfile::tempdir().unwrap();
+    let receiver = Arc::new(Receiver::new(NonZeroUsize::MIN));
+    let protocol = ProtocolHandle::new(
+        Config::all_extensions().with_base_path("/files"),
+        FileStorage::new(root.path().join("storage")).await.unwrap(),
+        FileStateStore::new(root.path().join("state")).await.unwrap(),
+        FileLocker::new(root.path().join("locks")).await.unwrap(),
+        NoopHookExecutor::new(),
+    );
+    let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
+        .unwrap();
+    let app = receiver.protect(uploads);
+    let manifest = Manifest::validate(
+        vec![FileOffer {
+            path: "sample.dng".into(),
+            bytes: 2,
+            sha256: Sha256::digest(b"ab").into(),
+        }],
+        ManifestLimits {
+            files: 1,
+            bytes_per_file: 2,
+            bytes_per_transfer: 2,
+            path_bytes: 32,
+        },
+    )
+    .unwrap();
+    receiver.submit(1, Duration::ZERO, manifest).await.unwrap();
+
+    let headers = [("upload-length", "2"), ("authorization", GRANT)];
+    let denied = request(&app, "POST", "/files", &headers, b"", false).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(std::fs::read_dir(root.path().join("state")).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(root.path().join("storage")).unwrap().count(), 0);
+
+    let grant = receiver.approve(1, Duration::ZERO).await.unwrap();
+    let bearer = format!("Bearer {grant}");
+    let headers = [("upload-length", "2"), ("authorization", &bearer)];
+    let created = request(&app, "POST", "/files", &headers, b"", false).await;
+    let url = location(&created);
+    receiver.revoke().await;
+
+    let denied = request(
+        &app,
+        "PATCH",
+        url,
+        &[
+            ("authorization", &bearer),
+            ("content-type", "application/offset+octet-stream"),
+            ("upload-offset", "0"),
+        ],
+        b"ab",
+        false,
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+}
