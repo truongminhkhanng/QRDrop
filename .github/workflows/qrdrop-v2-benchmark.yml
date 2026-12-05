@@ -11,6 +11,7 @@ on:
     paths:
       - '.github/workflows/qrdrop-v2-benchmark.yml'
       - 'v2/checks/tus-rs/src/lan/benchmark.rs'
+      - 'v2/checks/tus-rs/src/publish.rs'
       - 'src-tauri/tests/receiver.rs'
 
 permissions:

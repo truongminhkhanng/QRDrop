@@ -42,3 +42,19 @@ Một lượt trên cùng runner Ubuntu, fixture tổng hợp và các API nhậ
 Số đo này không dự báo tốc độ trên điện thoại hoặc mạng Wi-Fi. Chưa dùng hai mẫu đơn để chọn cấu hình mặc định. [Log và số đo CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47511139491)
 
 Lượt đầy đủ kế tiếp đã đo xong đến 1 GiB. Harness V1 dừng ở ca 5 GiB vì bộ test hết thời gian chờ xác minh. Đã tăng thời gian chờ riêng cho benchmark và cho các ca còn lại tiếp tục nếu một ca lỗi. [Lượt đo bị dừng](https://github.com/truongminhkhanng/QRDrop/actions/runs/47511783921)
+
+### Ma trận TCP loopback đầy đủ
+
+CI 47512157879 đã hoàn tất 39 phép đo, gồm bảy tập dữ liệu chạy qua mỗi bộ nhận và 25 cấu hình V2 trên tệp 512 MiB. Đây là một lượt chạy trên Ubuntu CI, không phải trung vị nhiều lượt hay số đo Wi-Fi.
+
+| Dữ liệu | V1 (giây) | V2 (giây) |
+|---|---:|---:|
+| 10 MiB | 0,109 | 0,205 |
+| 100 MiB | 0,767 | 1,814 |
+| 1 GiB | 7,862 | 20,082 |
+| 5 GiB | 31,866 | 84,144 |
+| 100 tệp 4 KiB | 2,746 | 0,378 |
+| 1.000 tệp 4 KiB | 31,029 | 4,556 |
+| 4 tệp 100 MiB | 3,009 | 9,541 |
+
+Trên tệp 512 MiB, cấu hình V2 2 MiB / 4 luồng đạt 56,7 MiB/s. Các cấu hình 4 MiB / 2 luồng và 8 MiB / 4 luồng lần lượt đạt 60,4 và 60,2 MiB/s. Mức cao nhất lần chạy này là 65,0 MiB/s với 8 MiB / 16 luồng. V2 còn chậm hơn V1 ở ca tệp lớn. Khoảng chờ polling của V1 cũng ảnh hưởng đến các ca nhiều tệp nhỏ. Chưa chốt cấu hình mặc định mới từ một lượt duy nhất. [CI và báo cáo đầy đủ](https://github.com/truongminhkhanng/QRDrop/actions/runs/47512157879)

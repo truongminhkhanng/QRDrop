@@ -8,7 +8,9 @@ use cap_std::{ambient_authority, fs::Dir};
 use futures_util::{StreamExt, TryStream, TryStreamExt};
 use qrdrop_core::FileOffer;
 use sha2::{Digest, Sha256};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncWriteExt, BufWriter};
+
+const WRITE_BUFFER_BYTES: usize = 512 * 1024;
 
 pub(crate) struct Destination {
     dir: Dir,
@@ -64,7 +66,9 @@ pub(crate) async fn publish_at(
 ) -> io::Result<()> {
     let staging = cap_tempfile::tempdir_in(&destination.dir)?;
     let file = staging.create("data")?.into_std();
-    let mut writer = tokio::fs::File::from_std(file);
+    // Tus and HTTP streams can yield small frames. Batch them before handing
+    // writes to Tokio's blocking filesystem pool.
+    let mut writer = BufWriter::with_capacity(WRITE_BUFFER_BYTES, tokio::fs::File::from_std(file));
     let mut hash = Sha256::new();
     let mut remaining = expected.bytes;
     let mut source = std::pin::pin!(source.into_stream());
@@ -85,6 +89,7 @@ pub(crate) async fn publish_at(
         ));
     }
     writer.flush().await?;
+    let writer = writer.into_inner();
     writer.sync_all().await?;
     drop(writer);
     staging.hard_link("data", &destination.dir, &destination.leaf)?;
