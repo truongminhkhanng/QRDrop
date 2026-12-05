@@ -64,6 +64,9 @@ mod tests {
     #[test]
     fn last_offset_does_not_overflow_at_maximum_length() {
         let layout = ChunkLayout::new(u64::MAX, NonZeroU32::new(2).unwrap());
-        assert_eq!(layout.range(layout.count() - 1), Some(u64::MAX - 1..u64::MAX));
+        assert_eq!(
+            layout.range(layout.count() - 1),
+            Some(u64::MAX - 1..u64::MAX)
+        );
     }
 }
