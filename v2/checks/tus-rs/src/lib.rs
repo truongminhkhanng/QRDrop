@@ -1,6 +1,6 @@
 //! Receiver-side admission for a single QRDrop upload session.
 
-use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
+use std::{collections::HashMap, io, num::NonZeroU32, path::Path, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -11,9 +11,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use futures_util::{StreamExt, TryStreamExt, stream};
 use qrdrop_core::{Approval, ApprovalError, ChunkLayout, MIB, Manifest};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock, Semaphore};
+use tower::ServiceExt;
 
 mod publish;
 
@@ -88,6 +90,62 @@ impl Receiver {
             .map_err(GrantError::Approval)?;
         state.grant = Some((secret, request));
         Ok(URL_SAFE_NO_PAD.encode(secret))
+    }
+
+    /// Complete one approved file by reading its registered Tus resources in
+    /// manifest order. This is a receiver-internal operation.
+    ///
+    /// Use the unwrapped Tus router for this session and a destination from
+    /// the validated local storage layer. Never mount this router publicly.
+    pub async fn finish_file(
+        &self,
+        request: u64,
+        file: usize,
+        uploads: &Router,
+        destination: &Path,
+    ) -> io::Result<()> {
+        let _permit = self.requests.try_acquire().map_err(|_| {
+            io::Error::new(io::ErrorKind::WouldBlock, "receiver is busy")
+        })?;
+        let session = self.state.read().await;
+        let manifest = session.approval.approved(request).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "session is not approved")
+        })?;
+        let expected = manifest.files().get(file).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "file is not in the approved manifest")
+        })?;
+
+        let layout = ChunkLayout::new(expected.bytes, CHUNK_BYTES);
+        let locations = {
+            let registered = self.uploads.lock().await;
+            (0..layout.count())
+                .map(|chunk| {
+                    registered.by_chunk.get(&(file, chunk)).cloned().ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::UnexpectedEof, "upload chunk is missing")
+                    })
+                })
+                .collect::<io::Result<Vec<_>>>()?
+        };
+        let contents = stream::iter(locations.into_iter().enumerate())
+            .then(|(index, location)| async move {
+                let range = layout.range(index as u64).unwrap();
+                let request = Request::builder()
+                    .method(Method::GET)
+                    .uri(location.to_str().map_err(io::Error::other)?)
+                    .header("tus-resumable", "1.0.0")
+                    .body(Body::empty())
+                    .map_err(io::Error::other)?;
+                let response = uploads.clone().oneshot(request).await.unwrap();
+                let length = numeric_header::<u64>(response.headers(), "content-length");
+                if response.status() != StatusCode::OK || length != Some(range.end - range.start) {
+                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "upload chunk is incomplete"));
+                }
+                Ok(response.into_body().into_data_stream().map_err(io::Error::other))
+            })
+            .try_flatten();
+        let result = publish_verified(contents, expected, destination).await;
+        drop(session);
+        result
     }
 
     /// Stop new operations and wait for already admitted operations to return.
