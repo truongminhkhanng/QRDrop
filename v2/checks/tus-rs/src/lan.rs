@@ -524,6 +524,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_peer_verifies_file_across_multiple_ranges() {
+        let root = tempfile::tempdir().unwrap();
+        let received = tempfile::tempdir().unwrap();
+        let source = root.path().join("peer.dng");
+        let mut bytes = vec![0x39; 2 * 1024 * 1024 + 93];
+        bytes[2 * 1024 * 1024..].fill(0xA5);
+        std::fs::write(&source, &bytes).unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None).await.unwrap();
+        let url = server.prepare_share(vec![source]).await.unwrap();
+        let peer = crate::PeerShare::connect_inner(&url, true).await.unwrap();
+        peer.save(0, received.path()).await.unwrap();
+        assert_eq!(std::fs::read(received.path().join("peer.dng")).unwrap(), bytes);
+        server.disable().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn receiver_pairs_transfers_and_disables_over_actual_tcp() {
         let root = tempfile::tempdir().unwrap();
         let server = LanReceiver::bind(
