@@ -333,6 +333,13 @@ impl LanReceiver {
         }
     }
 
+    pub async fn receive_progress(&self) -> Option<(u64, u64)> {
+        let session = self.state.receiver.state.read().await;
+        let total = session.approval.approved(REQUEST_ID)?.total_bytes();
+        let received = self.state.receiver.uploads.lock().await.received_bytes;
+        Some((received, total))
+    }
+
     /// Prepare a fresh QR for explicitly selected desktop files.
     pub fn prepare_share(&self, files: Vec<PathBuf>) -> impl Future<Output = io::Result<String>> + use<> {
         let state = self.state.clone();
@@ -884,12 +891,14 @@ mod tests {
             b"original",
         ).await;
         assert!(uploaded.starts_with("HTTP/1.1 204"));
+        assert_eq!(server.receive_progress().await, Some((8, 8)));
         let replayed = http(address, "POST", "/files", &create_headers, b"").await;
         assert!(replayed.starts_with("HTTP/1.1 201"));
         assert_eq!(replayed.lines().find_map(|line| line.strip_prefix("location: ")), Some(path));
         assert!(!replayed.lines().any(|line| line.starts_with("upload-offset:")));
         let resumed = http(address, "HEAD", path, &[ ("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0") ], b"").await;
         assert!(resumed.lines().any(|line| line == "upload-offset: 8"));
+        assert_eq!(server.receive_progress().await, Some((8, 8)));
         let destination = root.path().join("Album/original.dng");
         let finish_headers = [("Authorization", upload_auth.as_str())];
         let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;

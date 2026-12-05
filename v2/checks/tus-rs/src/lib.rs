@@ -57,7 +57,13 @@ impl Default for TransferProfile {
 #[derive(Default)]
 struct Uploads {
     by_chunk: HashMap<(usize, u64), HeaderValue>,
-    by_path: HashMap<String, u64>,
+    by_path: HashMap<String, ChunkProgress>,
+    received_bytes: u64,
+}
+
+struct ChunkProgress {
+    size: u64,
+    offset: u64,
 }
 
 pub struct Receiver {
@@ -347,7 +353,7 @@ async fn create_chunk(
     let Ok(relative_location) = HeaderValue::from_str(path) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    uploads.by_path.insert(path.to_owned(), size);
+    uploads.by_path.insert(path.to_owned(), ChunkProgress { size, offset: 0 });
     uploads.by_chunk.insert((file, chunk), relative_location.clone());
     let mut response = response;
     response.headers_mut().insert(LOCATION, relative_location);
@@ -361,9 +367,10 @@ async fn access_chunk(receiver: &Receiver, request: Request, next: Next) -> Resp
     if request.uri().query().is_some() {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let progress_path = (request.method() == Method::PATCH).then(|| request.uri().path().to_owned());
     let size = {
         let uploads = receiver.uploads.lock().await;
-        uploads.by_path.get(request.uri().path()).copied()
+        uploads.by_path.get(request.uri().path()).map(|chunk| chunk.size)
     };
     let Some(size) = size else {
         return StatusCode::NOT_FOUND.into_response();
@@ -384,5 +391,19 @@ async fn access_chunk(receiver: &Receiver, request: Request, next: Next) -> Resp
             return StatusCode::BAD_REQUEST.into_response();
         }
     }
-    next.run(request).await
+    let response = next.run(request).await;
+    if let Some(path) = progress_path
+        && response.status() == StatusCode::NO_CONTENT
+        && let Some(offset) = numeric_header::<u64>(response.headers(), "upload-offset")
+    {
+        let mut uploads = receiver.uploads.lock().await;
+        if let Some(chunk) = uploads.by_path.get_mut(&path)
+            && offset > chunk.offset && offset <= chunk.size
+        {
+            let delta = offset - chunk.offset;
+            chunk.offset = offset;
+            uploads.received_bytes += delta;
+        }
+    }
+    response
 }

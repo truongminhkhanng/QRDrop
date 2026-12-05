@@ -42,6 +42,7 @@ struct Desktop {
     update_status: Option<Result<Option<update::Available>, ()>>,
     default_folder: Option<PathBuf>,
     snapshot: Snapshot,
+    receive_started: Option<std::time::Instant>,
     qr: Option<TextureHandle>,
     qr_url: Option<String>,
     share_qr: Option<TextureHandle>,
@@ -82,6 +83,7 @@ impl Desktop {
             update_status: None,
             default_folder,
             snapshot: Snapshot::default(),
+            receive_started: None,
             qr: None,
             qr_url: None,
             share_qr: None,
@@ -122,6 +124,11 @@ impl Desktop {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Snapshot(snapshot) => {
+                    if snapshot.receive_progress.is_none() {
+                        self.receive_started = None;
+                    } else if self.snapshot.receive_progress.is_none() || snapshot.generation != self.snapshot.generation {
+                        self.receive_started = Some(std::time::Instant::now());
+                    }
                     if snapshot.qr_url != self.qr_url {
                         self.qr = snapshot.qr_url.as_deref().and_then(|url| qr_texture(context, url));
                         self.qr_url.clone_from(&snapshot.qr_url);
@@ -265,6 +272,16 @@ impl eframe::App for Desktop {
                             } else if self.snapshot.approved {
                                 ui.heading("Đang nhận tệp");
                                 ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
+                                if let Some((received, total)) = self.snapshot.receive_progress.filter(|(_, total)| *total > 0) {
+                                    ui.add(egui::ProgressBar::new(received as f32 / total as f32).show_percentage());
+                                    if received < total && received > 0 && let Some(start) = self.receive_started {
+                                        let speed = received as f64 / start.elapsed().as_secs_f64().max(0.001);
+                                        let seconds = ((total - received) as f64 / speed).ceil() as u64;
+                                        ui.label(format!("{:.1} MB/s · Còn khoảng {seconds} giây", speed / 1_000_000.0));
+                                    } else if received == total && self.snapshot.saved < self.snapshot.expected {
+                                        ui.label("Đang kiểm tra và lưu tệp…");
+                                    }
+                                }
                             } else if let Some(qr) = &self.qr {
                                 ui.heading("Quét mã QR để gửi tệp");
                                 ui.image((qr.id(), egui::vec2(240.0, 240.0)));

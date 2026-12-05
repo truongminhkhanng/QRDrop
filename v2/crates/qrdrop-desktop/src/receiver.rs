@@ -59,6 +59,7 @@ pub struct Snapshot {
     pub approved: bool,
     pub saved: usize,
     pub expected: usize,
+    pub receive_progress: Option<(u64, u64)>,
     pub nearby: Option<NearbyAccess>,
 }
 
@@ -410,6 +411,7 @@ async fn send_snapshot(
             approved,
             saved: listener.saved_count(),
             expected,
+            receive_progress: listener.receive_progress().await,
             nearby: listener.pending_share_access().await,
         };
     }
