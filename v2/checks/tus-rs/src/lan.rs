@@ -23,13 +23,14 @@ use axum::{
 };
 use qrdrop_core::{APPROVAL_TIMEOUT, FileOffer, Manifest, ManifestLimits};
 use serde::{Deserialize, Serialize};
-use tokio::{net::TcpListener, sync::{Mutex, Semaphore, oneshot, watch}, task::JoinHandle};
+use tokio::{net::TcpListener, sync::{Mutex, RwLock, Semaphore, oneshot, watch}, task::JoinHandle};
 use tus_axum::{RouterOptions, TusState, create_router_with_download};
 use tus_protocol::{
     Config, NoopHookExecutor, ProtocolHandle, locking::file::FileLocker,
     state::file::FileStateStore, storage::file::FileStorage,
 };
 
+use crate::download::{self, SharedDownload};
 use crate::{CHUNK_BYTES, GRANT_BYTES, Receiver, decode_bearer, random_secret, secret_text};
 use subtle::ConstantTimeEq;
 
@@ -44,13 +45,14 @@ pub struct LanReceiver {
     task: Option<JoinHandle<io::Result<()>>>,
 }
 
-struct LanState {
+pub(crate) struct LanState {
     address: SocketAddr,
     origin: String,
     started: Instant,
     loopback: bool,
     closing: AtomicBool,
-    cancellation: watch::Sender<bool>,
+    pub(crate) cancellation: watch::Sender<bool>,
+    pub(crate) share: RwLock<Option<Arc<SharedDownload>>>,
     requests: Semaphore,
     receiver: Arc<Receiver>,
     pairing: Mutex<Pairing>,
@@ -166,6 +168,7 @@ impl LanReceiver {
             loopback,
             closing: AtomicBool::new(false),
             cancellation: watch::channel(false).0,
+            share: RwLock::default(),
             requests: Semaphore::new(24),
             receiver,
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
@@ -176,6 +179,8 @@ impl LanReceiver {
         let mut app = Router::new()
             .route("/api/join", post(join))
             .route("/api/status", get(status))
+            .route("/api/share", get(download::listing))
+            .route("/api/download/{index}", get(download::download))
             .route("/api/finish/{file}", post(finish))
             .layer(DefaultBodyLimit::max(1024 * 1024))
             .with_state(state.clone())
@@ -241,6 +246,21 @@ impl LanReceiver {
         }
     }
 
+    /// Prepare a fresh QR for explicitly selected desktop files.
+    pub fn prepare_share(&self, files: Vec<PathBuf>) -> impl Future<Output = io::Result<String>> + use<> {
+        let state = self.state.clone();
+        async move {
+            let new = SharedDownload::stage(state._staging.path(), files).await?;
+            let mut share = state.share.write().await;
+            if state.closing.load(Ordering::Acquire) {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "receiver has stopped"));
+            }
+            let url = format!("{}/#share={}", state.origin, new.token());
+            *share = Some(Arc::new(new));
+            Ok(url)
+        }
+    }
+
     /// The desktop provides a path resolved inside its chosen destination.
     pub async fn finish_file(&self, file: usize, destination: &Path) -> io::Result<()> {
         self.state.receiver.finish_file(REQUEST_ID, file, &self.uploads, destination).await
@@ -250,6 +270,7 @@ impl LanReceiver {
         self.signal_stop();
         self.state.receiver.revoke().await;
         *self.state.pairing.lock().await = Pairing::Closed;
+        *self.state.share.write().await = None;
         if let Some(task) = self.task.take() {
             task.await.map_err(io::Error::other)??;
         }
@@ -472,6 +493,34 @@ mod tests {
     fn response_body(response: &str) -> serde_json::Value {
         let body = response.split_once("\r\n\r\n").unwrap().1;
         serde_json::from_str(body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn desktop_share_streams_immutable_snapshot_and_resumes_a_range() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("sample.heic");
+        std::fs::write(&source, b"original-image").unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None)
+            .await.unwrap();
+        let address = server.address();
+        let url = server.prepare_share(vec![source.clone()]).await.unwrap();
+        let ticket = url.split_once("#share=").unwrap().1;
+        std::fs::write(source, b"changed").unwrap();
+        let denied = http(address, "GET", "/api/download/0?ticket=wrong", &[], b"").await;
+        assert!(denied.starts_with("HTTP/1.1 401"));
+        let auth = format!("Bearer {ticket}");
+        let listed = http(address, "GET", "/api/share", &[("Authorization", &auth)], b"").await;
+        assert_eq!(response_body(&listed)["files"][0]["name"], "sample.heic");
+
+        let path = format!("/api/download/0?ticket={ticket}");
+        let downloaded = http(address, "GET", &path, &[], b"").await;
+        assert!(downloaded.starts_with("HTTP/1.1 200"));
+        assert_eq!(downloaded.split_once("\r\n\r\n").unwrap().1, "original-image");
+        let resumed = http(address, "GET", &path, &[("Range", "bytes=9-")], b"").await;
+        assert!(resumed.starts_with("HTTP/1.1 206"));
+        assert_eq!(resumed.split_once("\r\n\r\n").unwrap().1, "image");
+        server.disable().await.unwrap();
+        assert!(TcpStream::connect(address).await.is_err());
     }
 
     #[tokio::test]
