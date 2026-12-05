@@ -54,6 +54,7 @@ async fn tcp_upload_v2_benchmark() {
     assert_eq!(response.status(), StatusCode::OK);
     let info: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
     let grant = info["grant"].as_str().unwrap();
+    let approved = Instant::now();
     let layout = ChunkLayout::new(size, profile.chunk_bytes);
     let tasks = (0..count).flat_map(|file| (0..layout.count()).map(move |chunk| (file, chunk)));
     stream::iter(tasks)
@@ -85,17 +86,22 @@ async fn tcp_upload_v2_benchmark() {
         })
         .buffer_unordered(concurrency)
         .collect::<Vec<_>>().await;
+    let uploaded = Instant::now();
     for file in 0..count {
         let finished = client.post(format!("{base}/api/finish/{file}"))
             .bearer_auth(grant).send().await.unwrap();
         assert_eq!(finished.status(), StatusCode::NO_CONTENT);
     }
-    let seconds = started.elapsed().as_secs_f64();
+    let finished = Instant::now();
+    let seconds = (finished - started).as_secs_f64();
     assert_eq!(server.saved_count(), count);
     let total = size * count as u64;
     println!("QRDROP_BENCH {}", json!({
         "engine":"v2", "bytes":total, "files":count, "chunk_bytes":profile.chunk_bytes.get(),
         "concurrency":concurrency, "seconds":seconds, "mib_per_second":total as f64 / (f64::from(MIB) * seconds),
+        "approval_seconds":(approved - started).as_secs_f64(),
+        "upload_seconds":(uploaded - approved).as_secs_f64(),
+        "verification_and_save_seconds":(finished - uploaded).as_secs_f64(),
     }));
     server.disable().await.unwrap();
 }
