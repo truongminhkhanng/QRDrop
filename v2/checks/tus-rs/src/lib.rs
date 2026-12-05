@@ -17,6 +17,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tower::ServiceExt;
 
+mod download;
 mod lan;
 mod publish;
 
