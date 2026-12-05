@@ -1,0 +1,17 @@
+[package]
+name = "qrdrop-tus-rs-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+axum = "0.8"
+base64 = "0.22"
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
+tus-axum = { git = "https://github.com/sagikazarmark/tus-rs", rev = "a68eb58facd922633b353c67b37c6782222b1dd6" }
+tus-protocol = { git = "https://github.com/sagikazarmark/tus-rs", rev = "a68eb58facd922633b353c67b37c6782222b1dd6", features = ["checksum", "storage-file", "state-file", "lock-file"] }
