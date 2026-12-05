@@ -1,0 +1,260 @@
+use std::{cell::Cell, num::NonZeroU32, ops::Range};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use futures_util::{StreamExt, TryStreamExt, stream};
+use gloo_net::http::{Request, Response};
+use gloo_timers::future::TimeoutFuture;
+use qrdrop_core::{BENCHMARK_CHUNK_SIZES, ChunkLayout, MIB};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
+use wasm_bindgen_futures::{JsFuture, spawn_local};
+use web_sys::{Blob, Element, File, HtmlInputElement};
+
+const PROTOCOL: &str = "1.0.0";
+const CONCURRENCY: usize = 4;
+const RETRY_DELAYS_MS: [u32; 4] = [0, 400, 1_000, 2_500];
+
+#[derive(Serialize)]
+struct Offer {
+    path: String,
+    bytes: u64,
+    sha256: [u8; 32],
+}
+
+#[derive(Deserialize)]
+struct Joined {
+    ticket: String,
+    chunk_bytes: u32,
+}
+
+#[derive(Deserialize)]
+struct Approved {
+    grant: String,
+}
+
+type Result<T> = std::result::Result<T, String>;
+
+#[wasm_bindgen(start)]
+pub fn start() -> std::result::Result<(), JsValue> {
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("missing window"))?;
+    let document = window.document().ok_or_else(|| JsValue::from_str("missing document"))?;
+    let input = document
+        .get_element_by_id("files")
+        .ok_or_else(|| JsValue::from_str("missing file input"))?
+        .dyn_into::<HtmlInputElement>()?;
+    let status = document
+        .get_element_by_id("status")
+        .ok_or_else(|| JsValue::from_str("missing transfer status"))?;
+    let hash = window.location().hash()?;
+    let Some(join) = hash.strip_prefix("#join=").filter(|value| valid_secret(value)) else {
+        input.set_disabled(true);
+        status.set_text_content(Some("Quét mã QR trên máy tính để gửi tệp."));
+        return Ok(());
+    };
+    let join = join.to_owned();
+    input.set_disabled(false);
+    status.set_text_content(Some("Chọn các tệp bạn muốn gửi."));
+    let on_change = {
+        let input = input.clone();
+        wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+            let Some(files) = input.files() else { return };
+            if files.length() == 0 {
+                return;
+            }
+            let files: Vec<_> = (0..files.length()).filter_map(|index| files.get(index)).collect();
+            input.set_disabled(true);
+            let status = status.clone();
+            let join = join.clone();
+            let input = input.clone();
+            spawn_local(async move {
+                match send(files, &join, &status).await {
+                    Ok(()) => status.set_text_content(Some("Đã gửi tệp. Máy tính sẽ kiểm tra và lưu.")),
+                    Err(error) => {
+                        status.set_text_content(Some(&error));
+                        input.set_disabled(false);
+                    }
+                }
+            });
+        })
+    };
+    input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?;
+    on_change.forget();
+    Ok(())
+}
+
+fn valid_secret(value: &str) -> bool {
+    value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
+    let mut offers = Vec::with_capacity(files.len());
+    for file in &files {
+        status.set_text_content(Some(&format!("Đang kiểm tra {}", file.name())));
+        offers.push(Offer {
+            path: file.name(),
+            bytes: file.size() as u64,
+            sha256: hash_file(file).await?,
+        });
+    }
+
+    let joined: Joined = Request::post("/api/join")
+        .header("Authorization", &format!("Bearer {join}"))
+        .json(&offers)
+        .map_err(network)?
+        .send().await.map_err(network)
+        .and_then(|response| expect(response, 201))?
+        .json().await.map_err(network)?;
+    if !valid_secret(&joined.ticket) || !BENCHMARK_CHUNK_SIZES.contains(&joined.chunk_bytes) {
+        return Err("Máy tính trả về thông tin phiên không hợp lệ.".into());
+    }
+    status.set_text_content(Some("Đang chờ xác nhận trên máy tính…"));
+    let approved = wait_for_approval(&joined.ticket).await?;
+    let grant = format!("Bearer {}", approved.grant);
+    let chunk = NonZeroU32::new(joined.chunk_bytes).unwrap();
+    let tasks = offers.iter().enumerate().flat_map(|(file, offer)| {
+        let layout = ChunkLayout::new(offer.bytes, chunk);
+        (0..layout.count()).map(move |index| (file, index, layout.range(index).unwrap()))
+    });
+    let total: u64 = offers.iter().map(|offer| offer.bytes).sum();
+    let sent = Cell::new(0);
+    stream::iter(tasks)
+        .map(|(file, index, range)| upload_part(&files[file], file, index, range, &grant))
+        .buffer_unordered(CONCURRENCY)
+        .try_for_each(|bytes| {
+            sent.set(sent.get() + bytes);
+            status.set_text_content(Some(&format!(
+                "Đã gửi {} / {} MiB",
+                sent.get() / u64::from(MIB),
+                total / u64::from(MIB)
+            )));
+            async { Ok(()) }
+        })
+        .await
+}
+
+async fn hash_file(file: &File) -> Result<[u8; 32]> {
+    let size = file.size() as u64;
+    let mut hash = Sha256::new();
+    let mut offset = 0;
+    while offset < size {
+        let end = (offset + u64::from(MIB)).min(size);
+        let blob = slice(file, offset..end)?;
+        hash.update(blob_bytes(&blob).await?);
+        offset = end;
+    }
+    Ok(hash.finalize().into())
+}
+
+async fn wait_for_approval(ticket: &str) -> Result<Approved> {
+    for _ in 0..36 {
+        let response = Request::get("/api/status")
+            .header("Authorization", &format!("Bearer {ticket}"))
+            .send().await;
+        match response {
+            Ok(response) if response.status() == 200 => {
+                let approved: Approved = response.json().await.map_err(network)?;
+                if valid_secret(&approved.grant) {
+                    return Ok(approved);
+                }
+                return Err("Máy tính trả về quyền gửi không hợp lệ.".into());
+            }
+            Ok(response) if response.status() != 202 => return Err(http_error(response.status())),
+            _ => TimeoutFuture::new(1000).await,
+        }
+    }
+    Err("Đã hết thời gian xác nhận. Hãy quét mã QR mới.".into())
+}
+
+async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str) -> Result<u64> {
+    let size = range.end - range.start;
+    let mut last_error = String::new();
+    for delay in RETRY_DELAYS_MS {
+        if delay != 0 {
+            TimeoutFuture::new(delay).await;
+        }
+        match attempt_part(file, file_index, index, range.clone(), grant).await {
+            Ok(()) => return Ok(size),
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str) -> Result<()> {
+    let size = range.end - range.start;
+    let created = Request::post("/files")
+        .header("Tus-Resumable", PROTOCOL)
+        .header("Authorization", grant)
+        .header("QRDrop-File", &file_index.to_string())
+        .header("QRDrop-Chunk", &index.to_string())
+        .header("Upload-Length", &size.to_string())
+        .send().await.map_err(network)
+        .and_then(|response| expect(response, 201))?;
+    let location = created.headers().get("location")
+        .filter(|value| value.strip_prefix("/files/").is_some_and(|id| {
+            !id.is_empty() && id.bytes().all(|n| n.is_ascii_alphanumeric() || n == b'-' || n == b'_')
+        }))
+        .ok_or_else(|| "Địa chỉ tải lên không hợp lệ.".to_owned())?;
+    let head = Request::head(&location)
+        .header("Tus-Resumable", PROTOCOL)
+        .header("Authorization", grant)
+        .send().await.map_err(network)?;
+    if !matches!(head.status(), 200 | 204) {
+        return Err(http_error(head.status()));
+    }
+    let offset: u64 = head.headers().get("upload-offset")
+        .and_then(|header| header.parse().ok())
+        .filter(|offset| *offset <= size)
+        .ok_or_else(|| "Máy tính trả về vị trí tải lên không hợp lệ.".to_owned())?;
+    if offset == size {
+        return Ok(());
+    }
+
+    let remaining = slice(file, range.start + offset..range.end)?;
+    let checksum = STANDARD.encode(Sha256::digest(blob_bytes(&remaining).await?));
+    let patched = Request::patch(&location)
+        .header("Tus-Resumable", PROTOCOL)
+        .header("Authorization", grant)
+        .header("Content-Type", "application/offset+octet-stream")
+        .header("Upload-Offset", &offset.to_string())
+        .header("Upload-Checksum", &format!("sha256 {checksum}"))
+        .body(remaining)
+        .map_err(network)?
+        .send().await.map_err(network)
+        .and_then(|response| expect(response, 204))?;
+    if patched.headers().get("upload-offset").and_then(|value| value.parse().ok()) != Some(size) {
+        return Err("Máy tính chưa xác nhận đủ dữ liệu.".into());
+    }
+    Ok(())
+}
+
+fn slice(file: &File, span: Range<u64>) -> Result<Blob> {
+    file.slice_with_f64_and_f64(span.start as f64, span.end as f64)
+        .map_err(|_| "Không thể đọc tệp đã chọn.".into())
+}
+
+async fn blob_bytes(blob: &Blob) -> Result<Vec<u8>> {
+    let buffer = JsFuture::from(blob.array_buffer()).await.map_err(|_| "Không thể đọc tệp đã chọn.".to_owned())?;
+    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+fn expect(response: Response, expected: u16) -> Result<Response> {
+    if response.status() == expected {
+        Ok(response)
+    } else {
+        Err(http_error(response.status()))
+    }
+}
+
+fn network(_: gloo_net::Error) -> String {
+    "Mất kết nối với máy tính. Kiểm tra mạng và thử lại.".into()
+}
+
+fn http_error(status: u16) -> String {
+    match status {
+        401 | 410 => "Phiên đã hết hạn. Hãy quét mã QR mới.".into(),
+        422 => "Danh sách tệp vượt giới hạn hoặc có tên không hợp lệ.".into(),
+        _ => format!("Không thể gửi tệp (HTTP {status})."),
+    }
+}
