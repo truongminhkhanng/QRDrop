@@ -10,7 +10,7 @@ use std::{
 use axum::{
     Json,
     body::Body,
-    extract::{Path, Query, State},
+    extract::{Path as RoutePath, Query, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -193,7 +193,7 @@ pub(crate) async fn listing(State(state): State<Arc<LanState>>, headers: HeaderM
 
 pub(crate) async fn download(
     State(state): State<Arc<LanState>>,
-    Path(index): Path<usize>,
+    RoutePath(index): RoutePath<usize>,
     Query(query): Query<DownloadQuery>,
     headers: HeaderMap,
 ) -> Response {
