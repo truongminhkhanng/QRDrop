@@ -51,6 +51,7 @@ struct Desktop {
     devices: Vec<SocketAddr>,
     downloading: bool,
     download_paused: bool,
+    download_progress: Option<(u64, u64, f64)>,
     sharing: bool,
     busy: bool,
     message: Option<&'static str>,
@@ -90,6 +91,7 @@ impl Desktop {
             devices: Vec::new(),
             downloading: false,
             download_paused: false,
+            download_progress: None,
             sharing: false,
             busy: false,
             message: None,
@@ -171,9 +173,15 @@ impl Desktop {
                     }
                 }
                 Event::Peer(files) => self.peer_files = files,
+                Event::PeerProgress { received, total, bytes_per_second } => {
+                    if self.downloading {
+                        self.download_progress = Some((received, total, bytes_per_second));
+                    }
+                }
                 Event::PeerDone(message) => {
                     self.downloading = false;
                     self.download_paused = false;
+                    self.download_progress = None;
                     self.busy = false;
                     self.message = Some(message);
                 }
@@ -354,11 +362,24 @@ impl eframe::App for Desktop {
                         self.request(Command::CancelPeer);
                     }
                     if self.downloading {
+                        if let Some((received, total, bytes_per_second)) = self.download_progress {
+                            let fraction = received as f32 / total.max(1) as f32;
+                            ui.add(egui::ProgressBar::new(fraction).show_percentage());
+                            if received == total {
+                                ui.label("Đang kiểm tra và lưu tệp…");
+                            } else if !self.download_paused && bytes_per_second > 0.0 {
+                                let seconds = ((total - received) as f64 / bytes_per_second).ceil() as u64;
+                                ui.label(format!("{:.1} MB/s · Còn khoảng {seconds} giây", bytes_per_second / 1_000_000.0));
+                            }
+                        }
                         let label = if self.download_paused { "Tiếp tục tải" } else { "Tạm dừng tải" };
                         if ui.button(label).clicked()
                             && self.commands.send(Command::PausePeer(!self.download_paused)).is_ok()
                         {
                             self.download_paused = !self.download_paused;
+                            if let Some((_, _, speed)) = self.download_progress.as_mut() {
+                                *speed = 0.0;
+                            }
                         }
                     }
                 });

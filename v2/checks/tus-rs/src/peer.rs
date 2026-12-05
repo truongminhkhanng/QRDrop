@@ -116,14 +116,15 @@ impl PeerShare {
     /// Receive a file into a desktop-selected directory.
     pub async fn save(&self, index: usize, directory: &Path) -> io::Result<()> {
         let (_control, paused) = watch::channel(false);
-        self.save_with_pause(index, directory, paused).await
+        self.save_with_progress(index, directory, paused, |_, _| {}).await
     }
 
-    pub async fn save_with_pause(
+    pub async fn save_with_progress(
         &self,
         index: usize,
         directory: &Path,
         paused: watch::Receiver<bool>,
+        mut progress: impl FnMut(u64, u64),
     ) -> io::Result<()> {
         let file = self.files().get(index).ok_or_else(|| bad("invalid file index"))?;
         let directory = Dir::open_ambient_dir(directory.canonicalize()?, ambient_authority())?;
@@ -133,6 +134,7 @@ impl PeerShare {
         let layout = ChunkLayout::new(file.bytes, RANGE_BYTES);
         // Ordered delivery keeps the whole-file SHA-256 streaming while
         // later ranges download concurrently with a fixed memory ceiling.
+        let mut received = 0u64;
         let contents = stream::iter(0..layout.count())
             .map(|index| {
                 let client = self.client.clone();
@@ -143,6 +145,10 @@ impl PeerShare {
                 }
             })
             .buffered(PARALLEL_RANGES)
+            .inspect_ok(|bytes| {
+                received += bytes.len() as u64;
+                progress(received, file.bytes);
+            })
             .map_ok(Bytes::from);
         publish_at(contents, file, destination).await
     }

@@ -45,6 +45,7 @@ pub enum Event {
     Peer(Vec<String>),
     PeerOpened(Result<Arc<PeerShare>, ()>),
     PeerDone(&'static str),
+    PeerProgress { received: u64, total: u64, bytes_per_second: f64 },
 }
 
 #[derive(Default)]
@@ -241,7 +242,20 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let (control, paused) = tokio::sync::watch::channel(false);
                                 pull_control = Some(control);
                                 pull = Some(tokio::spawn(async move {
-                                    let message = match share.save_with_pause(file, &folder, paused).await {
+                                    let mut last_update = std::time::Instant::now();
+                                    let mut last_received = 0;
+                                    let progress = |received, total| {
+                                        let elapsed = last_update.elapsed();
+                                        if elapsed < Duration::from_millis(250) && received != total {
+                                            return;
+                                        }
+                                        let bytes_per_second = (received - last_received) as f64 / elapsed.as_secs_f64().max(0.001);
+                                        last_update = std::time::Instant::now();
+                                        last_received = received;
+                                        let _ = events.send(Event::PeerProgress { received, total, bytes_per_second });
+                                        context.request_repaint();
+                                    };
+                                    let message = match share.save_with_progress(file, &folder, paused, progress).await {
                                         Ok(()) => {
                                             if let Some(file) = share.files().get(file) {
                                                 record_saved(&events, vec![SavedFile { path: file.path.clone(), bytes: file.bytes }]);
