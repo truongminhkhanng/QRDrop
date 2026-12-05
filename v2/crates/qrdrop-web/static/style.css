@@ -11,3 +11,6 @@ input { display: block; font: inherit; max-width: 100%; }
 #downloads li { margin-block: .7rem; overflow-wrap: anywhere; }
 
 #folder-label { margin-top: 1rem; }
+
+button { font: inherit; padding: .5rem .75rem; }
+#transfer-actions { margin-top: 1rem; }

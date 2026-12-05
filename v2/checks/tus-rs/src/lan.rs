@@ -61,6 +61,7 @@ pub(crate) struct LanState {
     output: Option<Output>,
     uploads: Router,
     _staging: tempfile::TempDir,
+    receive_staging: PathBuf,
 }
 
 struct Output {
@@ -80,6 +81,7 @@ enum Pairing {
         ticket: [u8; GRANT_BYTES],
         grant: String,
     },
+    Cancelled([u8; GRANT_BYTES]),
     Closed,
 }
 
@@ -167,15 +169,16 @@ impl LanReceiver {
         let listener = TcpListener::bind((ip, 0)).await?;
         let address = listener.local_addr()?;
         let staging = tempfile::tempdir_in(staging_root)?;
+        let receive_staging = staging.path().join("incoming");
         let protocol = ProtocolHandle::new(
             Config::all_extensions()
                 .with_base_path("/files")
                 .with_max_size(u64::from(profile.chunk_bytes.get()))
                 .with_max_chunk_size(u64::from(profile.chunk_bytes.get()))
                 .with_max_intake_buffer(u64::from(profile.chunk_bytes.get())),
-            FileStorage::new(staging.path().join("storage")).await.map_err(io::Error::other)?,
-            FileStateStore::new(staging.path().join("state")).await.map_err(io::Error::other)?,
-            FileLocker::new(staging.path().join("locks")).await.map_err(io::Error::other)?,
+            FileStorage::new(receive_staging.join("storage")).await.map_err(io::Error::other)?,
+            FileStateStore::new(receive_staging.join("state")).await.map_err(io::Error::other)?,
+            FileLocker::new(receive_staging.join("locks")).await.map_err(io::Error::other)?,
             NoopHookExecutor::new(),
         );
         let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
@@ -196,10 +199,12 @@ impl LanReceiver {
             output,
             uploads: uploads.clone(),
             _staging: staging,
+            receive_staging,
         });
         let mut app = Router::new()
             .route("/api/join", post(join))
             .route("/api/status", get(status))
+            .route("/api/cancel", post(cancel_receive))
             .route("/api/share", get(download::listing))
             .route("/api/download/{index}", get(download::download))
             .route("/api/finish/{file}", post(finish))
@@ -430,10 +435,38 @@ async fn status(
                 StatusCode::GONE.into_response()
             }
         }
+        Pairing::Cancelled(ticket) if bool::from(ticket.ct_eq(&presented)) => {
+            StatusCode::GONE.into_response()
+        }
         Pairing::Approved { ticket, grant } if bool::from(ticket.ct_eq(&presented)) => {
             Json(TransferGrant { grant }).into_response()
         }
         _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn cancel_receive(
+    State(state): State<Arc<LanState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut pairing = state.pairing.lock().await;
+    match &*pairing {
+        Pairing::Pending { ticket, .. } | Pairing::Approved { ticket, .. }
+            if bool::from(ticket.ct_eq(&presented)) =>
+        {
+            state.receiver.revoke().await;
+            *pairing = Pairing::Cancelled(presented);
+        }
+        Pairing::Cancelled(ticket) if bool::from(ticket.ct_eq(&presented)) => {}
+        _ => return StatusCode::UNAUTHORIZED.into_response(),
+    }
+    match tokio::fs::remove_dir_all(&state.receive_staging).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => StatusCode::NO_CONTENT.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
 
@@ -644,6 +677,14 @@ mod tests {
         assert!(saved.starts_with("HTTP/1.1 204"));
         let retry = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(retry.starts_with("HTTP/1.1 204"));
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        let denied = http(address, "POST", "/api/cancel", &[("Authorization", &join_auth)], b"").await;
+        assert!(denied.starts_with("HTTP/1.1 401"));
+        let cancelled = http(address, "POST", "/api/cancel", &status_headers, b"").await;
+        assert!(cancelled.starts_with("HTTP/1.1 204"));
+        assert!(!server.state.receive_staging.exists());
+        let revoked = http(address, "HEAD", path, &[("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0")], b"").await;
+        assert!(revoked.starts_with("HTTP/1.1 401"));
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         server.disable().await.unwrap();
         assert!(TcpStream::connect(address).await.is_err());

@@ -1,4 +1,4 @@
-use std::{cell::Cell, num::NonZeroU32, ops::Range};
+use std::{cell::{Cell, RefCell}, num::NonZeroU32, ops::Range, rc::Rc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{Blob, Element, File, HtmlInputElement};
+use web_sys::{Blob, Element, File, HtmlButtonElement, HtmlInputElement};
 
 const PROTOCOL: &str = "1.0.0";
 const CONCURRENCY: usize = 4;
@@ -34,6 +34,97 @@ struct Approved {
 }
 
 type Result<T> = std::result::Result<T, String>;
+
+#[derive(Default)]
+struct TransferState {
+    paused_since: Cell<Option<f64>>,
+    paused_ms: Cell<f64>,
+    cancelled: Cell<bool>,
+    ticket: RefCell<Option<String>>,
+}
+
+struct Controls {
+    state: TransferState,
+    actions: Element,
+    pause: HtmlButtonElement,
+    cancel: HtmlButtonElement,
+}
+
+impl TransferState {
+    fn check(&self) -> Result<()> {
+        if self.cancelled.get() {
+            Err("Đã dừng gửi tệp.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    async fn ready(&self) -> Result<()> {
+        while self.paused_since.get().is_some() {
+            self.check()?;
+            TimeoutFuture::new(100).await;
+        }
+        self.check()
+    }
+}
+
+impl Controls {
+    fn bind(document: &web_sys::Document, status: &Element) -> std::result::Result<Rc<Self>, JsValue> {
+        let element = |id| document.get_element_by_id(id).ok_or_else(|| JsValue::from_str("missing transfer control"));
+        let controls = Rc::new(Self {
+            state: TransferState::default(),
+            actions: element("transfer-actions")?,
+            pause: element("pause")?.dyn_into()?,
+            cancel: element("cancel")?.dyn_into()?,
+        });
+        let pause = {
+            let controls = controls.clone();
+            let status = status.clone();
+            wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                let now = js_sys::Date::now();
+                if let Some(since) = controls.state.paused_since.take() {
+                    controls.state.paused_ms.set(controls.state.paused_ms.get() + (now - since).max(0.0));
+                    controls.pause.set_text_content(Some("Tạm dừng"));
+                    status.set_text_content(Some("Đang tiếp tục gửi…"));
+                } else {
+                    controls.state.paused_since.set(Some(now));
+                    controls.pause.set_text_content(Some("Tiếp tục"));
+                    status.set_text_content(Some("Đã tạm dừng gửi. Chọn Tiếp tục khi sẵn sàng."));
+                }
+            })
+        };
+        controls.pause.add_event_listener_with_callback("click", pause.as_ref().unchecked_ref())?;
+        pause.forget();
+        let cancel = {
+            let controls = controls.clone();
+            let status = status.clone();
+            wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
+                controls.state.cancelled.set(true);
+                controls.cancel.set_disabled(true);
+                controls.pause.set_disabled(true);
+                status.set_text_content(Some("Đang hủy lượt gửi…"));
+            })
+        };
+        controls.cancel.add_event_listener_with_callback("click", cancel.as_ref().unchecked_ref())?;
+        cancel.forget();
+        Ok(controls)
+    }
+
+    fn begin(&self) {
+        self.state.paused_since.set(None);
+        self.state.paused_ms.set(0.0);
+        self.state.cancelled.set(false);
+        self.state.ticket.replace(None);
+        self.pause.set_text_content(Some("Tạm dừng"));
+        self.pause.set_disabled(false);
+        self.cancel.set_disabled(false);
+        let _ = self.actions.remove_attribute("hidden");
+    }
+
+    fn end(&self) {
+        let _ = self.actions.set_attribute("hidden", "");
+    }
+}
 
 #[wasm_bindgen(start)]
 pub fn start() -> std::result::Result<(), JsValue> {
@@ -76,10 +167,11 @@ pub fn start() -> std::result::Result<(), JsValue> {
     };
     input.set_disabled(false);
     status.set_text_content(Some(if folder_supported { "Chọn tệp hoặc thư mục để gửi." } else { "Chọn các tệp bạn muốn gửi." }));
-    bind_picker(&input, &folder, &status, join, folder_supported)?;
+    let controls = Controls::bind(&document, &status)?;
+    bind_picker(&input, &folder, &status, join, folder_supported, controls.clone())?;
     if folder_supported {
         folder.set_disabled(false);
-        bind_picker(&folder, &input, &status, join, true)?;
+        bind_picker(&folder, &input, &status, join, true, controls)?;
     }
     Ok(())
 }
@@ -97,6 +189,7 @@ fn bind_picker(
     status: &Element,
     join: &str,
     enable_other: bool,
+    controls: Rc<Controls>,
 ) -> std::result::Result<(), JsValue> {
     let callback = {
         let input = input.clone();
@@ -111,19 +204,41 @@ fn bind_picker(
             let files: Vec<_> = (0..selected.length()).filter_map(|index| selected.get(index)).collect();
             input.set_disabled(true);
             other.set_disabled(true);
+            controls.begin();
             let status = status.clone();
             let join = join.clone();
             let input = input.clone();
             let other = other.clone();
+            let controls = controls.clone();
             spawn_local(async move {
-                match send(files, &join, &status).await {
-                    Ok(()) => status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính.")),
-                    Err(error) => {
-                        status.set_text_content(Some(&error));
-                        input.set_disabled(false);
-                        other.set_disabled(!enable_other);
+                let result = send(files, &join, &status, &controls.state).await;
+                let ticket = controls.state.ticket.take();
+                if controls.state.cancelled.get() {
+                    let confirmed = if let Some(ticket) = &ticket {
+                        Request::post("/api/cancel")
+                            .header("Authorization", &format!("Bearer {ticket}"))
+                            .send().await
+                            .is_ok_and(|response| response.status() == 204)
+                    } else {
+                        true
+                    };
+                    let message = if confirmed {
+                        "Đã hủy lượt gửi. Tệp đã lưu vẫn được giữ lại."
+                    } else {
+                        "Chưa xác nhận được lượt hủy. Hãy tắt nhận tệp trên máy tính."
+                    };
+                    status.set_text_content(Some(message));
+                } else {
+                    match result {
+                        Ok(()) => status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính.")),
+                        Err(error) => status.set_text_content(Some(&error)),
                     }
                 }
+                if ticket.is_none() {
+                    input.set_disabled(false);
+                    other.set_disabled(!enable_other);
+                }
+                controls.end();
             });
         })
     };
@@ -180,17 +295,19 @@ fn valid_secret(value: &str) -> bool {
     value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
-async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
+async fn send(files: Vec<File>, join: &str, status: &Element, control: &TransferState) -> Result<()> {
     let mut offers = Vec::with_capacity(files.len());
     for file in &files {
+        control.ready().await?;
         status.set_text_content(Some(&format!("Đang kiểm tra {}", file.name())));
         offers.push(Offer {
             path: selected_path(file),
             bytes: file.size() as u64,
-            sha256: hash_file(file).await?,
+            sha256: hash_file(file, control).await?,
         });
     }
 
+    control.ready().await?;
     let joined: Joined = Request::post("/api/join")
         .header("Authorization", &format!("Bearer {join}"))
         .json(&offers)
@@ -201,8 +318,13 @@ async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
     if !valid_secret(&joined.ticket) || !BENCHMARK_CHUNK_SIZES.contains(&joined.chunk_bytes) {
         return Err("Máy tính trả về thông tin phiên không hợp lệ.".into());
     }
+    control.ticket.replace(Some(joined.ticket.clone()));
+    control.check()?;
     status.set_text_content(Some("Đang chờ xác nhận trên máy tính…"));
-    let approved = wait_for_approval(&joined.ticket).await?;
+    let approved = wait_for_approval(&joined.ticket, control).await?;
+    control.ready().await?;
+    let started = js_sys::Date::now();
+    let paused_before = control.paused_ms.get();
     let grant = format!("Bearer {}", approved.grant);
     let chunk = NonZeroU32::new(joined.chunk_bytes).unwrap();
     let tasks = offers.iter().enumerate().flat_map(|(file, offer)| {
@@ -212,21 +334,30 @@ async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
     let total: u64 = offers.iter().map(|offer| offer.bytes).sum();
     let sent = Cell::new(0);
     stream::iter(tasks)
-        .map(|(file, index, range)| upload_part(&files[file], file, index, range, &grant))
+        .map(|(file, index, range)| upload_part(&files[file], file, index, range, &grant, control))
         .buffer_unordered(CONCURRENCY)
         .try_for_each(|bytes| {
             sent.set(sent.get() + bytes);
-            status.set_text_content(Some(&format!(
-                "Đã gửi {} / {} MiB",
-                sent.get() / u64::from(MIB),
-                total / u64::from(MIB)
-            )));
+            if control.paused_since.get().is_none() && !control.cancelled.get() {
+                let elapsed = ((js_sys::Date::now() - started - (control.paused_ms.get() - paused_before)) / 1000.0).max(0.1);
+                let rate = sent.get() as f64 / elapsed;
+                let seconds = ((total - sent.get()) as f64 / rate).ceil() as u64;
+                let speed = format!("{:.1}", rate / f64::from(MIB)).replace('.', ",");
+                status.set_text_content(Some(&format!(
+                    "Đã gửi {}% · {speed} MiB/s · còn khoảng {} phút {} giây",
+                    if total == 0 { 100 } else { (sent.get() * 100) / total },
+                    seconds / 60,
+                    seconds % 60,
+                )));
+            }
             async { Ok(()) }
         })
         .await?;
 
+    control.ready().await?;
     status.set_text_content(Some("Máy tính đang kiểm tra và lưu tệp…"));
     for index in 0..offers.len() {
+        control.ready().await?;
         finish(index, &grant).await?;
     }
     Ok(())
@@ -258,11 +389,12 @@ async fn finish(file: usize, grant: &str) -> Result<()> {
     Err("Chưa lưu được tệp. Kiểm tra kết nối và thư mục nhận trên máy tính.".into())
 }
 
-async fn hash_file(file: &File) -> Result<[u8; 32]> {
+async fn hash_file(file: &File, control: &TransferState) -> Result<[u8; 32]> {
     let size = file.size() as u64;
     let mut hash = Sha256::new();
     let mut offset = 0;
     while offset < size {
+        control.ready().await?;
         let end = (offset + u64::from(MIB)).min(size);
         let blob = slice(file, offset..end)?;
         hash.update(blob_bytes(&blob).await?);
@@ -271,8 +403,9 @@ async fn hash_file(file: &File) -> Result<[u8; 32]> {
     Ok(hash.finalize().into())
 }
 
-async fn wait_for_approval(ticket: &str) -> Result<Approved> {
+async fn wait_for_approval(ticket: &str, control: &TransferState) -> Result<Approved> {
     for _ in 0..36 {
+        control.check()?;
         let response = Request::get("/api/status")
             .header("Authorization", &format!("Bearer {ticket}"))
             .send().await;
@@ -291,13 +424,14 @@ async fn wait_for_approval(ticket: &str) -> Result<Approved> {
     Err("Đã hết thời gian xác nhận. Hãy quét mã QR mới.".into())
 }
 
-async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str) -> Result<u64> {
+async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str, control: &TransferState) -> Result<u64> {
     let size = range.end - range.start;
     let mut last_error = String::new();
     for delay in RETRY_DELAYS_MS {
         if delay != 0 {
             TimeoutFuture::new(delay).await;
         }
+        control.ready().await?;
         match attempt_part(file, file_index, index, range.clone(), grant).await {
             Ok(()) => return Ok(size),
             Err(error) => last_error = error,

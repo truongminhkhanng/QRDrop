@@ -72,6 +72,12 @@ jobs:
               done
             done
           fi
+      - name: Print measured transfer results
+        if: always()
+        run: |
+          if [ -s benchmark-results/transfer.jsonl ]; then
+            cat benchmark-results/transfer.jsonl
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
