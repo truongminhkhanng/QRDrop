@@ -16,6 +16,7 @@ use axum::{
 };
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{
     fs::File,
@@ -41,6 +42,7 @@ pub(crate) struct SharedDownload {
 struct Entry {
     name: String,
     bytes: u64,
+    sha256: [u8; 32],
 }
 
 #[derive(Serialize)]
@@ -81,12 +83,14 @@ impl SharedDownload {
             }
             let mut staged = File::create(directory.path().join(index.to_string())).await?;
             let mut remaining = before.len();
+            let mut hash = Sha256::new();
             while remaining > 0 {
                 let limit = remaining.min(BUFFER as u64) as usize;
                 let count = source.read(&mut buffer[..limit]).await?;
                 if count == 0 {
                     return Err(file_changed());
                 }
+                hash.update(&buffer[..count]);
                 staged.write_all(&buffer[..count]).await?;
                 remaining -= count as u64;
             }
@@ -94,7 +98,7 @@ impl SharedDownload {
                 return Err(file_changed());
             }
             staged.flush().await?;
-            files.push(Entry { name: name.into(), bytes: before.len() });
+            files.push(Entry { name: name.into(), bytes: before.len(), sha256: hash.finalize().into() });
         }
         Ok(Self {
             secret: random_secret().map_err(io::Error::other)?,
