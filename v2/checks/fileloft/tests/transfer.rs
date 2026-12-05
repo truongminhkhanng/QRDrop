@@ -129,7 +129,7 @@ async fn authorized_parts_resume_and_concat_in_manifest_order() {
     assert_eq!(patch(&app, &first, "1", b"x", b"b").await.status(), 460);
 
     let resume = request(&app, "HEAD", &first, &[], b"", true).await;
-    assert_eq!(resume.status(), StatusCode::OK);
+    assert_eq!(resume.status(), StatusCode::NO_CONTENT);
     assert_eq!(resume.headers()["upload-offset"], "1");
     assert_eq!(patch(&app, &first, "1", b"b", b"b").await.status(), 204);
 
