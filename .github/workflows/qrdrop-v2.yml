@@ -26,3 +26,13 @@ jobs:
       - run: cargo +stable test --locked --all-targets
       - run: rustup target add wasm32-unknown-unknown --toolchain stable
       - run: cargo +stable check --locked --target wasm32-unknown-unknown
+
+  fileloft:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: v2/checks/fileloft
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test
