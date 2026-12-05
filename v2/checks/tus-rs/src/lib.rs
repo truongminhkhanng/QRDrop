@@ -15,6 +15,10 @@ use qrdrop_core::{Approval, ApprovalError, ChunkLayout, MIB, Manifest};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 
+mod publish;
+
+pub use publish::publish_verified;
+
 const GRANT_BYTES: usize = 32;
 const CHUNK_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
 
