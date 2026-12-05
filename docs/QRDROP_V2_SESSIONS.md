@@ -1,0 +1,31 @@
+# Các phiên triển khai QRDrop V2
+
+| Phiên | Bàn giao và cách kiểm | Model đề xuất |
+|---|---|---|
+| 1. Transfer engine và lưu trữ | Cargo workspace, tích hợp tus, truyền song song có giới hạn, resume, SHA-256 và lưu an toàn. Test ngắt mạng, retry trùng, dữ liệu lỗi, file nguồn thay đổi, hết dung lượng và hủy đồng thời. | GPT-6.2 Astra |
+| 2. Server LAN và ghép nối | Axum, discovery mDNS, QR, manifest được duyệt, token có hạn, shutdown thu hồi phiên. Kiểm tra qua socket thật và xác minh ranh giới HTTP/TLS trên trình duyệt. Dùng engine phiên 1. | GPT-6.2 Astra |
+| 3. Desktop Rust Native và mobile WASM | Slint sau khi xác nhận giấy phép phù hợp. Rust WASM với Web APIs và tải xuống streaming. Kiểm thao tác gửi hai chiều, thư mục, kéo thả, lịch sử, tốc độ và ETA trên thiết bị thật. Dùng API phiên 2. | GPT-6.1 Terra |
+| 4. Benchmark và phát hành | So V1/V2 trên cùng máy, mạng và tập file. Đo throughput, thời gian, RAM, CPU, I/O, startup và quét ma trận concurrency/chunk size. GitHub Actions build installer Windows, macOS arm64, Linux. Xác minh lockfile, giấy phép, lỗ hổng và đường nâng cấp. Dùng ứng dụng tích hợp phiên 3. | GPT-6.2 Sol |
+
+Model trên là đề xuất theo năng lực có trong danh sách của phiên hiện tại. Việc chia phiên không đặt điều kiện phê duyệt giữa các bước.
+
+## Lựa chọn thư viện cần xác minh
+
+- [Fileloft](https://github.com/sound-systems/fileloft) là lựa chọn thử nghiệm đầu tiên. Upstream công bố Axum adapter, checksum, concatenation và termination. Concatenation cho phép truyền song song các upload con theo đặc tả tus. Axum phải kiểm quyền trên từng upload con và giới hạn chúng trong đúng manifest trước khi cấp quyền ghép. Cần đo lượng I/O khi ghép trên filesystem và xác minh checksum SHA-256 qua API thực tế.
+- [Tus-RS](https://github.com/sagikazarmark/tus-rs) là lựa chọn thứ hai, có hooks, filesystem backend và hỗ trợ checksum/concatenation theo upstream. Cần kiểm tra phiên bản Cargo có thể khóa, cách kiểm quyền mọi thao tác và khả năng thu hồi transfer đang chạy.
+- Dùng Cargo dependencies và ghi nguồn trong tài liệu dependency sau khi chốt. Nếu cần fork, giữ nguyên thông báo giấy phép và ghi commit upstream, lý do fork, bài test tích hợp và quy trình đồng bộ.
+- Dùng mã QR cho luồng điện thoại và chỉ bind vào interface LAN đã chọn. HTTP trình duyệt cần ghi rõ giới hạn bảo mật. Nếu bật HTTPS, chứng chỉ phải được kiểm tra thành công trên trình duyệt điện thoại. File được truyền nguyên byte theo file picker của hệ điều hành.
+
+## Kết quả kiểm tra Fileloft 0.3.0
+
+Bài kiểm tra chạy Axum router trong tiến trình với filesystem tạm, dùng grant giả lập. Fixture không mở listener. SHA-256 của PATCH được đối chiếu trước khi chấp nhận offset mới. HEAD phục vụ resume trả HTTP 204 và offset đã xác nhận. Grant giả lập chỉ xác minh vị trí middleware trước adapter.
+
+Upstream giữ toàn bộ body của PATCH có checksum trong RAM rồi mới ghi. Khi tích hợp, wrapper phải giới hạn dữ liệu đọc thực tế theo kích thước chunk của manifest, giới hạn số request đang chạy, và có timeout. Giới hạn tổng kích thước upload của Fileloft không thay thế được giới hạn body. Filesystem backend sao chép các phần khi ghép, nên phải đo I/O và dung lượng tạm trước khi chọn làm backend mặc định.
+
+Fileloft 0.3.0 không đạt bài kiểm tra resume sau lỗi checksum. CI nhận HTTP 460 cho PATCH sai SHA-256, sau đó HEAD báo offset 2 thay vì giữ offset 1. Mã nguồn upstream [0.3.1](https://github.com/sound-systems/fileloft/commit/980a906a2648692a67064659896b25e8fe6894b8) chuyển checksum lên trước thao tác ghi. Fixture giữ bài test lỗi để kiểm lại trên gói phát hành.
+
+Revision Fileloft 0.3.1 nói trên chưa có gói tương ứng trên crates.io tại thời điểm CI chạy. CI khóa trực tiếp commit upstream qua Cargo và xác nhận bài checksum đã qua. Bài ghép vẫn thất bại: HTTP POST báo tạo thành công nhưng GET trả về zero byte thay vì `abcd`. Fileloft chưa được chọn cho app. Bài tái hiện đó được giữ ở trạng thái ignore với lý do cụ thể, có thể chạy riêng bằng `cargo test --locked --manifest-path v2/checks/fileloft/Cargo.toml -- --ignored`.
+
+Bộ kiểm tra Tus-RS dùng filesystem backend cùng bộ tình huống và thêm giới hạn request PATCH. Grant cố định chỉ tồn tại trong test. Các fixture chạy router trong tiến trình, không đo mạng thật hay hiệu năng ổ đĩa.
+
+Tus-RS đã qua cả ba bài kiểm tra trên CI 47505542692. Chọn Tus-RS làm backend ứng viên cho tích hợp V2. Revision thử nghiệm được khóa trong Cargo.toml và Cargo.lock. Khi cập nhật, kiểm tra thay đổi của Axum adapter, filesystem, checksum và concatenation, cập nhật revision cùng lockfile rồi chạy lại fixture trên CI. Tus-RS dùng giấy phép MIT hoặc Apache-2.0.
