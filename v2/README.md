@@ -1,0 +1,38 @@
+# QRDrop V2
+
+**English** · [Tiếng Việt](#tiếng-việt)
+
+QRDrop V2 lets a phone send files to a computer through its browser on the local network. The computer must enable receiving and approve the file list before an upload can start. QRDrop checks file integrity before saving. Existing files are preserved.
+
+**Development status.** The receiver and Rust WebAssembly sender are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
+
+## Local network and file quality
+
+Use a network you trust. The current development receiver uses HTTP, which does not encrypt network traffic. File data stays on the local network. QRDrop keeps the bytes supplied by the file picker, which may differ from the original image or video in the phone's photo library.
+
+## Developer checks
+
+Run these commands from the repository root.
+
+```sh
+cargo test --locked --manifest-path v2/Cargo.toml
+cargo test --locked --manifest-path v2/checks/tus-rs/Cargo.toml
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release --target wasm32-unknown-unknown --manifest-path v2/crates/qrdrop-web/Cargo.toml
+```
+
+The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
+
+## Tiếng Việt
+
+QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Trên máy tính, bật nhận tệp và duyệt danh sách trước khi gửi. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
+
+**Tình trạng phát triển.** Bộ nhận và trang gửi WebAssembly đang được triển khai. V2 chưa có bộ cài phát hành. Nếu cần dùng ngay, xem [QRDrop 1.0.0](../README.vi.md).
+
+### Mạng nội bộ và chất lượng tệp
+
+Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, nên dữ liệu truyền qua mạng chưa được mã hóa. QRDrop giữ nguyên dữ liệu do trình chọn tệp cung cấp. Ảnh hoặc video chọn từ thư viện điện thoại có thể khác bản gốc trong thư viện.
+
+### Kiểm thử bản phát triển
+
+Chạy [các lệnh kiểm thử và build](#developer-checks) từ thư mục gốc của dự án. GitHub Actions tạo gói trình duyệt bằng phiên bản wasm-bindgen được khóa trong dự án. Xem [các phiên triển khai và kết quả kiểm tra thư viện](../docs/QRDROP_V2_SESSIONS.md).
