@@ -110,7 +110,6 @@ fn fixture(root: &tempfile::TempDir) -> Router {
 
 
 #[tokio::test]
-#[ignore = "Fileloft 0.3.0 advances the offset before rejecting a bad checksum"]
 async fn checksum_rejection_leaves_offset_unchanged() {
     let root = tempfile::tempdir().unwrap();
     let app = fixture(&root);
