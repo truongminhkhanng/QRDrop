@@ -1,2 +1,3 @@
 /target/
 /checks/*/target/
+/crates/qrdrop-web/target/
