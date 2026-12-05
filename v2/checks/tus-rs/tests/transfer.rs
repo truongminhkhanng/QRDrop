@@ -224,9 +224,58 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
     let bearer = format!("Bearer {grant}");
     let denied = request(&app, "POST", "/files", &headers, b"", false).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
-    let headers = [("upload-length", "2"), ("authorization", &bearer)];
+    let wrong = [
+        ("upload-length", "3"),
+        ("authorization", &bearer),
+        ("qrdrop-file", "0"),
+        ("qrdrop-chunk", "0"),
+    ];
+    assert_eq!(
+        request(&app, "POST", "/files", &wrong, b"", false).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let headers = [
+        ("upload-length", "2"),
+        ("authorization", &bearer),
+        ("qrdrop-file", "0"),
+        ("qrdrop-chunk", "0"),
+    ];
     let created = request(&app, "POST", "/files", &headers, b"", false).await;
     let url = location(&created);
+    let duplicate = request(&app, "POST", "/files", &headers, b"", false).await;
+    assert_eq!(location(&duplicate), url);
+    let invalid = request(&app, "HEAD", "/files/not-owned", &[("authorization", &bearer)], b"", false).await;
+    assert_eq!(invalid.status(), StatusCode::NOT_FOUND);
+    let unchecked = request(
+        &app,
+        "PATCH",
+        url,
+        &[
+            ("authorization", &bearer),
+            ("content-type", "application/offset+octet-stream"),
+            ("upload-offset", "0"),
+        ],
+        b"ab",
+        false,
+    )
+    .await;
+    assert_eq!(unchecked.status(), StatusCode::BAD_REQUEST);
+    let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(b"ab")));
+    let accepted = request(
+        &app,
+        "PATCH",
+        url,
+        &[
+            ("authorization", &bearer),
+            ("content-type", "application/offset+octet-stream"),
+            ("upload-offset", "0"),
+            ("upload-checksum", &checksum),
+        ],
+        b"ab",
+        false,
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
     receiver.revoke().await;
 
     let denied = request(
