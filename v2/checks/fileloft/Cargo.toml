@@ -9,9 +9,9 @@ publish = false
 [dev-dependencies]
 axum = "0.8"
 base64 = "0.22"
-fileloft-axum = "=0.3.1"
-fileloft-core = "=0.3.1"
-fileloft-store-fs = "=0.3.1"
+fileloft-axum = { git = "https://github.com/sound-systems/fileloft", rev = "980a906a2648692a67064659896b25e8fe6894b8" }
+fileloft-core = { git = "https://github.com/sound-systems/fileloft", rev = "980a906a2648692a67064659896b25e8fe6894b8" }
+fileloft-store-fs = { git = "https://github.com/sound-systems/fileloft", rev = "980a906a2648692a67064659896b25e8fe6894b8" }
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
