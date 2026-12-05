@@ -17,8 +17,10 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tower::ServiceExt;
 
+mod lan;
 mod publish;
 
+pub use lan::{LanReceiver, PendingManifest};
 pub use publish::publish_verified;
 
 const GRANT_BYTES: usize = 32;
@@ -80,8 +82,7 @@ impl Receiver {
     /// Called from the desktop confirmation path. The join endpoint may
     /// deliver the result only to the authenticated submitter.
     pub async fn approve(&self, request: u64, now: Duration) -> Result<String, GrantError> {
-        let mut secret = [0; GRANT_BYTES];
-        getrandom::fill(&mut secret).map_err(GrantError::Randomness)?;
+        let secret = random_secret().map_err(GrantError::Randomness)?;
 
         let mut state = self.state.write().await;
         state
@@ -89,7 +90,7 @@ impl Receiver {
             .approve(request, now)
             .map_err(GrantError::Approval)?;
         state.grant = Some((secret, request));
-        Ok(URL_SAFE_NO_PAD.encode(secret))
+        Ok(secret_text(&secret))
     }
 
     /// Complete one approved file by reading its registered Tus resources in
@@ -157,23 +158,31 @@ impl Receiver {
     }
 }
 
+fn random_secret() -> Result<[u8; GRANT_BYTES], getrandom::Error> {
+    let mut secret = [0; GRANT_BYTES];
+    getrandom::fill(&mut secret)?;
+    Ok(secret)
+}
+
+fn secret_text(secret: &[u8; GRANT_BYTES]) -> String {
+    URL_SAFE_NO_PAD.encode(secret)
+}
+
+fn decode_bearer(header: &HeaderValue) -> Option<[u8; GRANT_BYTES]> {
+    let mut secret = [0; GRANT_BYTES];
+    let value = header.as_bytes().strip_prefix(b"Bearer ")?;
+    let length = URL_SAFE_NO_PAD.decode_slice(value, &mut secret).ok()?;
+    (length == GRANT_BYTES).then_some(secret)
+}
+
 async fn admit(
     State(receiver): State<Arc<Receiver>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let Some(header) = request.headers().get(AUTHORIZATION) else {
+    let Some(presented) = request.headers().get(AUTHORIZATION).and_then(decode_bearer) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    let mut presented = [0; GRANT_BYTES];
-    if header
-        .as_bytes()
-        .strip_prefix(b"Bearer ")
-        .and_then(|value| URL_SAFE_NO_PAD.decode_slice(value, &mut presented).ok())
-        != Some(GRANT_BYTES)
-    {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
 
     let Ok(_permit) = receiver.requests.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
