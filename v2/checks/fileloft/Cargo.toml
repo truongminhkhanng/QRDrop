@@ -1,0 +1,18 @@
+[package]
+name = "qrdrop-fileloft-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+axum = "0.8"
+base64 = "0.22"
+fileloft-axum = "=0.3.0"
+fileloft-core = "=0.3.0"
+fileloft-store-fs = "=0.3.0"
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt"] }
+tower = { version = "0.5", features = ["util"] }
