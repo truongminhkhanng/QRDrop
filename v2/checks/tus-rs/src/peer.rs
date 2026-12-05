@@ -1,0 +1,166 @@
+//! Native client for an explicitly shared LAN link.
+
+use std::{io, net::Ipv4Addr, num::NonZeroU32, path::Path, time::Duration};
+
+use axum::body::Bytes;
+use futures_util::{StreamExt, TryStreamExt, stream};
+use qrdrop_core::{ChunkLayout, FileOffer, MIB, Manifest, ManifestLimits};
+use reqwest::{Client, Response, StatusCode, Url, header};
+use serde::Deserialize;
+
+use crate::publish_verified;
+
+const RANGE_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
+const PARALLEL_RANGES: usize = 4;
+const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
+
+pub struct PeerShare {
+    client: Client,
+    url: Url,
+    ticket: String,
+    manifest: Manifest,
+}
+
+#[derive(Deserialize)]
+struct Listing {
+    files: Vec<OfferedFile>,
+}
+
+#[derive(Deserialize)]
+struct OfferedFile {
+    name: String,
+    bytes: u64,
+    sha256: [u8; 32],
+}
+
+impl PeerShare {
+    pub async fn connect(link: &str) -> io::Result<Self> {
+        Self::connect_inner(link, false).await
+    }
+
+    pub(crate) async fn connect_inner(link: &str, loopback: bool) -> io::Result<Self> {
+        let mut url = Url::parse(link.trim()).map_err(|_| bad("invalid LAN link"))?;
+        let ipv4 = url.host_str().and_then(|host| host.parse::<Ipv4Addr>().ok());
+        if url.scheme() != "http"
+            || !ipv4.is_some_and(|ip| ip.is_private() || loopback && ip.is_loopback())
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+        {
+            return Err(bad("expected a private IPv4 LAN share"));
+        }
+        let ticket = url.fragment()
+            .and_then(|fragment| fragment.strip_prefix("share="))
+            .filter(|token| token.len() == 43 && token.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+            .ok_or_else(|| bad("missing share token"))?
+            .to_owned();
+        url.set_fragment(None);
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(offline)?;
+        let listing = client.get(url.join("api/share").map_err(|_| bad("invalid LAN link"))?)
+            .bearer_auth(&ticket)
+            .send().await.map_err(offline)?;
+        if listing.status() != StatusCode::OK {
+            return Err(bad("could not open the share"));
+        }
+        let bytes = read_bounded(listing, u64::from(MIB)).await?;
+        let listing: Listing = serde_json::from_slice(&bytes).map_err(|_| bad("invalid shared file list"))?;
+        if listing.files.iter().any(|file| file.name.contains('/')) {
+            return Err(bad("invalid shared filename"));
+        }
+        let manifest = Manifest::validate(
+            listing.files.into_iter().map(|file| FileOffer {
+                path: file.name,
+                bytes: file.bytes,
+                sha256: file.sha256,
+            }).collect(),
+            ManifestLimits {
+                files: 1_000,
+                bytes_per_file: MAX_FILE,
+                bytes_per_transfer: MAX_FILE,
+                path_bytes: 1024,
+            },
+        ).map_err(|_| bad("invalid shared file list"))?;
+        Ok(Self { client, url, ticket, manifest })
+    }
+
+    pub fn files(&self) -> &[FileOffer] {
+        self.manifest.files()
+    }
+
+    /// Receive a file into a desktop-selected directory.
+    pub async fn save(&self, index: usize, directory: &Path) -> io::Result<()> {
+        let file = self.files().get(index).ok_or_else(|| bad("invalid file index"))?;
+        let destination = directory.canonicalize()?.join(&file.path);
+        let mut url = self.url.join(&format!("api/download/{index}")).map_err(|_| bad("invalid LAN link"))?;
+        url.query_pairs_mut().append_pair("ticket", &self.ticket);
+        let layout = ChunkLayout::new(file.bytes, RANGE_BYTES);
+        // Ordered delivery keeps the whole-file SHA-256 streaming while
+        // later ranges download concurrently with a fixed memory ceiling.
+        let contents = stream::iter(0..layout.count())
+            .map(|index| {
+                let client = self.client.clone();
+                let url = url.clone();
+                async move {
+                    fetch_range(&client, url, layout.range(index).unwrap(), file.bytes).await
+                }
+            })
+            .buffered(PARALLEL_RANGES)
+            .map_ok(Bytes::from);
+        publish_verified(contents, file, &destination).await
+    }
+}
+
+async fn fetch_range(client: &Client, url: Url, chunk: std::ops::Range<u64>, size: u64) -> io::Result<Vec<u8>> {
+    let range = format!("bytes={}-{}", chunk.start, chunk.end - 1);
+    let expected = format!("bytes {}-{}/{size}", chunk.start, chunk.end - 1);
+    let length = chunk.end - chunk.start;
+    for delay in [0, 400, 1_000, 2_500] {
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        let Ok(response) = client.get(url.clone()).header(header::RANGE, &range).send().await else {
+            continue;
+        };
+        if response.status() == StatusCode::UNAUTHORIZED || response.status() == StatusCode::FORBIDDEN {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "share expired"));
+        }
+        if response.status() != StatusCode::PARTIAL_CONTENT
+            || response.headers().get(header::CONTENT_RANGE).and_then(|value| value.to_str().ok()) != Some(expected.as_str())
+            || response.content_length() != Some(length)
+        {
+            continue;
+        }
+        if let Ok(bytes) = read_bounded(response, length).await {
+            if bytes.len() as u64 == length {
+                return Ok(bytes);
+            }
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::ConnectionAborted, "could not complete a file range"))
+}
+
+async fn read_bounded(mut response: Response, limit: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(offline)? {
+        if bytes.len() as u64 + chunk.len() as u64 > limit {
+            return Err(bad("response exceeded its limit"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+fn bad(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn offline(_: reqwest::Error) -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "LAN connection failed")
+}
