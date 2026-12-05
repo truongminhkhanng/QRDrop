@@ -9,9 +9,9 @@ publish = false
 [dev-dependencies]
 axum = "0.8"
 base64 = "0.22"
-fileloft-axum = "=0.3.0"
-fileloft-core = "=0.3.0"
-fileloft-store-fs = "=0.3.0"
+fileloft-axum = "=0.3.1"
+fileloft-core = "=0.3.1"
+fileloft-store-fs = "=0.3.1"
 sha2 = "0.11"
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }
