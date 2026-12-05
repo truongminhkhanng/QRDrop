@@ -10,9 +10,10 @@
 </head>
 <body>
   <main>
-    <h1>Gửi tệp đến máy tính</h1>
-    <label for="files">Chọn tệp</label>
+    <h1 id="title">Gửi tệp đến máy tính</h1>
+    <label id="file-label" for="files">Chọn tệp</label>
     <input id="files" type="file" multiple disabled>
+    <ul id="downloads"></ul>
     <p id="status" aria-live="polite">Đang kết nối…</p>
   </main>
 </body>
