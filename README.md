@@ -8,6 +8,20 @@ Send files from your phone to your computer by scanning a QR code. Your phone us
 
 [Download QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0)
 
+The published **1.0.0** installers support local networks only. This branch contains **1.1.0 in development**, with Internet reception through an HTTPS relay. The relay has not been deployed and no 1.1.0 installers have been released. The installation and local-network instructions below apply to 1.0.0.
+
+**QRDrop V2 is in development.** The Rust desktop app and browser sender are tracked separately. For the current status and build instructions, see the [QRDrop V2 README](v2/README.md).
+
+## Internet reception in 1.1.0
+
+With a deployed relay and an installer configured for it, leave **Kết nối mạng** (Network connection) set to **Tự động chọn** (Automatic). Enable receiving and scan the QR from your phone. The computer can use Ethernet or Wi-Fi and the phone can use another network or mobile data. Both devices need Internet access, and QRDrop must remain open on the computer. Users do not configure router ports or tunnels.
+
+New browsers need desktop approval within **30 seconds of the request**. Expiry revokes the request and creates a fresh QR while receiving remains enabled. Reloading or retrying does not extend approval time. An approved transfer has separate transfer timeouts.
+
+To remember a browser, select **Tin cậy trình duyệt này cho những lần gửi sau** when approving its first request. Future requests from that browser can be approved automatically while receiving is enabled; each transfer still starts with a fresh QR and a fixed file list. Revoke permission under **Cài đặt → Thiết bị tin cậy → Xóa quyền tin cậy**. Another browser or cleared browser storage requires approval again. Selecting a physical network address uses local HTTP instead and does not support persistent browser trust.
+
+Internet file traffic passes through the relay. **The relay operator can see file content and credentials.** HTTPS protects the network hops; end-to-end encryption against the operator is not implemented. Local HTTP remains unencrypted. See [security details](SECURITY.md) and [operator deployment](docs/RELAY_DEPLOYMENT.md). Live HTTPS, installation and cross-network phone transfers remain to be verified before release.
+
 ## Install
 
 Choose the installer for your computer:
@@ -58,7 +72,7 @@ Closing QRDrop completely stops receiving. Minimizing the window keeps the app r
 
 ## Privacy
 
-Files travel directly from your phone to your computer, without a cloud relay. Your computer must approve the file list before any file data is received.
+In the published 1.0.0 local-network version, files travel directly from your phone to your computer, without a cloud relay. Your computer must approve the file list before any file data is received. The 1.1.0 Internet route and optional browser trust are described above.
 
 **The HTTP connection is not encrypted. Use QRDrop only on a network you trust.** A QR code and transfer permission do not replace network encryption. See the [security details](SECURITY.md).
 
