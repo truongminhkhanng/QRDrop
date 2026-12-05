@@ -351,6 +351,9 @@ async fn create_chunk(
     uploads.by_chunk.insert((file, chunk), relative_location.clone());
     let mut response = response;
     response.headers_mut().insert(LOCATION, relative_location);
+    // Advertise zero only for a newly created chunk. A replay must read
+    // the current offset because a previous PATCH may already have landed.
+    response.headers_mut().insert("upload-offset", HeaderValue::from_static("0"));
     response
 }
 

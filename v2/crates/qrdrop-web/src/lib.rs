@@ -542,17 +542,11 @@ async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u
             !id.is_empty() && id.bytes().all(|n| n.is_ascii_alphanumeric() || n == b'-' || n == b'_')
         }))
         .ok_or_else(|| "Không mở được lượt gửi. Hãy quét mã QR mới.".to_owned())?;
-    let head = Request::get(&location).method("HEAD".parse().unwrap())
-        .header("Tus-Resumable", PROTOCOL)
-        .header("Authorization", grant)
-        .send().await.map_err(network)?;
-    if !matches!(head.status(), 200 | 204) {
-        return Err(http_error(head.status()));
-    }
-    let offset: u64 = head.headers().get("upload-offset")
-        .and_then(|header| header.parse().ok())
-        .filter(|offset| *offset <= size)
-        .ok_or_else(|| "Không thể tiếp tục lượt gửi. Hãy quét mã QR mới.".to_owned())?;
+    let offset = if created.headers().get("upload-offset").as_deref() == Some("0") {
+        0
+    } else {
+        chunk_offset(&location, grant, size).await?
+    };
     if offset == size {
         return Ok(());
     }
@@ -573,6 +567,20 @@ async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u
         return Err("Máy tính chưa xác nhận đủ dữ liệu.".into());
     }
     Ok(())
+}
+
+async fn chunk_offset(location: &str, grant: &str, size: u64) -> Result<u64> {
+    let head = Request::get(location).method("HEAD".parse().unwrap())
+        .header("Tus-Resumable", PROTOCOL)
+        .header("Authorization", grant)
+        .send().await.map_err(network)?;
+    if !matches!(head.status(), 200 | 204) {
+        return Err(http_error(head.status()));
+    }
+    head.headers().get("upload-offset")
+        .and_then(|header| header.parse().ok())
+        .filter(|offset| *offset <= size)
+        .ok_or_else(|| "Không thể tiếp tục lượt gửi. Hãy quét mã QR mới.".to_owned())
 }
 
 fn slice(file: &File, span: Range<u64>) -> Result<Blob> {

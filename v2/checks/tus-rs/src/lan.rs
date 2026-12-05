@@ -844,20 +844,22 @@ mod tests {
         let status = http(address, "GET", "/api/status", &status_headers, b"").await;
         let response = response_body(&status);
         let upload_auth = format!("Bearer {}", response["grant"].as_str().unwrap());
+        let create_headers = [
+            ("Authorization", upload_auth.as_str()),
+            ("Tus-Resumable", "1.0.0"),
+            ("Upload-Length", "8"),
+            ("QRDrop-File", "0"),
+            ("QRDrop-Chunk", "0"),
+        ];
         let created = http(
             address,
             "POST",
             "/files",
-            &[
-                ("Authorization", &upload_auth),
-                ("Tus-Resumable", "1.0.0"),
-                ("Upload-Length", "8"),
-                ("QRDrop-File", "0"),
-                ("QRDrop-Chunk", "0"),
-            ],
+            &create_headers,
             b"",
         ).await;
         assert!(created.starts_with("HTTP/1.1 201"));
+        assert!(created.lines().any(|line| line == "upload-offset: 0"));
         let path = created.lines().find_map(|line| line.strip_prefix("location: ")).unwrap();
         let checksum = format!("sha256 {}", STANDARD.encode(sha256));
         let uploaded = http(
@@ -874,6 +876,12 @@ mod tests {
             b"original",
         ).await;
         assert!(uploaded.starts_with("HTTP/1.1 204"));
+        let replayed = http(address, "POST", "/files", &create_headers, b"").await;
+        assert!(replayed.starts_with("HTTP/1.1 201"));
+        assert_eq!(replayed.lines().find_map(|line| line.strip_prefix("location: ")), Some(path));
+        assert!(!replayed.lines().any(|line| line.starts_with("upload-offset:")));
+        let resumed = http(address, "HEAD", path, &[ ("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0") ], b"").await;
+        assert!(resumed.lines().any(|line| line == "upload-offset: 8"));
         let destination = root.path().join("Album/original.dng");
         let finish_headers = [("Authorization", upload_auth.as_str())];
         let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
