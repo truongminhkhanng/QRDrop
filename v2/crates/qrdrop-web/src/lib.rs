@@ -69,7 +69,7 @@ pub fn start() -> std::result::Result<(), JsValue> {
             let input = input.clone();
             spawn_local(async move {
                 match send(files, &join, &status).await {
-                    Ok(()) => status.set_text_content(Some("Đã tải tệp lên. Kiểm tra trạng thái lưu trên máy tính.")),
+                    Ok(()) => status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính.")),
                     Err(error) => {
                         status.set_text_content(Some(&error));
                         input.set_disabled(false);
@@ -130,7 +130,39 @@ async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
             )));
             async { Ok(()) }
         })
-        .await
+        .await?;
+
+    status.set_text_content(Some("Máy tính đang kiểm tra và lưu tệp…"));
+    for index in 0..offers.len() {
+        finish(index, &grant).await?;
+    }
+    Ok(())
+}
+
+async fn finish(file: usize, grant: &str) -> Result<()> {
+    for delay in RETRY_DELAYS_MS {
+        if delay != 0 {
+            TimeoutFuture::new(delay).await;
+        }
+        match Request::post(&format!("/api/finish/{file}"))
+            .header("Authorization", grant)
+            .send()
+            .await
+        {
+            Ok(response) if response.status() == 204 => return Ok(()),
+            Ok(response) if response.status() == 409 => {
+                return Err("Máy tính đã có tệp trùng tên. Tệp cũ vẫn được giữ nguyên.".into());
+            }
+            Ok(response) if matches!(response.status(), 401 | 403 | 410) => {
+                return Err("Phiên đã kết thúc. Hãy quét mã QR mới.".into());
+            }
+            Ok(response) if response.status() == 422 => {
+                return Err("Máy tính không xác minh được tệp. Hãy quét mã QR mới để gửi lại.".into());
+            }
+            _ => {}
+        }
+    }
+    Err("Chưa lưu được tệp. Kiểm tra kết nối và thư mục nhận trên máy tính.".into())
 }
 
 async fn hash_file(file: &File) -> Result<[u8; 32]> {
