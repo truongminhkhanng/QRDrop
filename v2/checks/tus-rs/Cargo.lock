@@ -530,6 +530,8 @@ dependencies = [
  "futures-util",
  "getrandom",
  "qrdrop-core",
+ "serde",
+ "serde_json",
  "sha2",
  "subtle",
  "tempfile",
