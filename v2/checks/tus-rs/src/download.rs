@@ -1,0 +1,230 @@
+//! Temporary, explicitly shared files for browser streaming downloads.
+
+use std::{
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json,
+    body::Body,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use futures_util::stream;
+use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
+use tokio::{
+    fs::File,
+    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt},
+    sync::Semaphore,
+};
+
+use crate::{GRANT_BYTES, decode_bearer, lan::LanState, random_secret, secret_text};
+
+const SHARE_TTL: Duration = Duration::from_secs(30 * 60);
+const TOTAL_SHARE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+const BUFFER: usize = 64 * 1024;
+
+pub(crate) struct SharedDownload {
+    secret: [u8; GRANT_BYTES],
+    expires: Instant,
+    files: Vec<Entry>,
+    directory: tempfile::TempDir,
+    active: Arc<Semaphore>,
+}
+
+#[derive(Serialize)]
+struct Entry {
+    name: String,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+struct Listing<'a> {
+    files: &'a [Entry],
+}
+
+#[derive(Deserialize)]
+pub(crate) struct DownloadQuery {
+    ticket: String,
+}
+
+impl SharedDownload {
+    pub(crate) async fn stage(root: &std::path::Path, paths: Vec<PathBuf>) -> io::Result<Self> {
+        if paths.is_empty() || paths.len() > 1000 {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid file count"));
+        }
+        let directory = tempfile::tempdir_in(root)?;
+        let mut files = Vec::with_capacity(paths.len());
+        let mut total = 0;
+        let mut buffer = vec![0; BUFFER];
+        for (index, path) in paths.into_iter().enumerate() {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid filename"));
+            };
+            let listed = tokio::fs::symlink_metadata(&path).await?;
+            if !listed.is_file() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "select regular files"));
+            }
+            let mut source = File::open(&path).await?;
+            let before = source.metadata().await?;
+            if !before.is_file() || before.len() != listed.len() {
+                return Err(file_changed());
+            }
+            total += before.len().min(TOTAL_SHARE_BYTES + 1);
+            if total > TOTAL_SHARE_BYTES {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "share size limit exceeded"));
+            }
+            let mut staged = File::create(directory.path().join(index.to_string())).await?;
+            let mut remaining = before.len();
+            while remaining > 0 {
+                let limit = remaining.min(BUFFER as u64) as usize;
+                let count = source.read(&mut buffer[..limit]).await?;
+                if count == 0 {
+                    return Err(file_changed());
+                }
+                staged.write_all(&buffer[..count]).await?;
+                remaining -= count as u64;
+            }
+            if source.read(&mut buffer[..1]).await? != 0 || source.metadata().await?.modified()? != before.modified()? {
+                return Err(file_changed());
+            }
+            staged.flush().await?;
+            files.push(Entry { name: name.into(), bytes: before.len() });
+        }
+        Ok(Self {
+            secret: random_secret().map_err(io::Error::other)?,
+            expires: Instant::now() + SHARE_TTL,
+            files,
+            directory,
+            active: Arc::new(Semaphore::new(4)),
+        })
+    }
+
+    pub(crate) fn token(&self) -> String {
+        secret_text(&self.secret)
+    }
+
+    fn accepts(&self, candidate: &[u8; GRANT_BYTES]) -> bool {
+        Instant::now() < self.expires && bool::from(self.secret.ct_eq(candidate))
+    }
+}
+
+fn file_changed() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "source file changed while staging")
+}
+
+pub(crate) async fn listing(State(state): State<Arc<LanState>>, headers: HeaderMap) -> Response {
+    let Some(ticket) = headers.get(header::AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let share = state.share.read().await;
+    match share.as_ref().filter(|share| share.accepts(&ticket)) {
+        Some(share) => Json(Listing { files: &share.files }).into_response(),
+        None => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+pub(crate) async fn download(
+    State(state): State<Arc<LanState>>,
+    Path(index): Path<usize>,
+    Query(query): Query<DownloadQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let token = axum::http::HeaderValue::from_str(&format!("Bearer {}", query.ticket))
+        .ok().as_ref().and_then(decode_bearer);
+    let Some(token) = token else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let share = state.share.read().await.clone();
+    let Some(share) = share.filter(|share| share.accepts(&token)) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(entry) = share.files.get(index) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(permit) = share.active.clone().try_acquire_owned() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+
+    let requested = headers.get(header::RANGE);
+    let range = match requested {
+        Some(value) => value.to_str().ok().and_then(|range| byte_range(range, entry.bytes)),
+        None => Some((0, entry.bytes)),
+    };
+    let Some((start, end)) = range else {
+        return (StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{}", entry.bytes))]).into_response();
+    };
+    let Ok(mut file) = File::open(share.directory.path().join(index.to_string())).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+
+    let mut response = Response::builder()
+        .status(if requested.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .header(header::CONTENT_DISPOSITION, disposition(&entry.name))
+        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, end - start);
+    if requested.is_some() {
+        response = response.header(header::CONTENT_RANGE, format!("bytes {start}-{}/{}", end - 1, entry.bytes));
+    }
+    let cancellation = state.cancellation.subscribe();
+    let body = stream::try_unfold(
+        (file.take(end - start), end - start, share, permit, cancellation),
+        |(mut file, remaining, share, permit, mut cancellation)| async move {
+            if remaining == 0 {
+                return Ok::<_, io::Error>(None);
+            }
+            let mut bytes = vec![0; remaining.min(BUFFER as u64) as usize];
+            let count = tokio::select! {
+                biased;
+                _ = cancellation.wait_for(|stopped| *stopped) => {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "sharing stopped"));
+                }
+                result = file.read(&mut bytes) => result?,
+            };
+            if count == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file is incomplete"));
+            }
+            bytes.truncate(count);
+            Ok(Some((bytes, (file, remaining - count as u64, share, permit, cancellation))))
+        },
+    );
+    response.body(Body::from_stream(body)).unwrap()
+}
+
+fn byte_range(header: &str, size: u64) -> Option<(u64, u64)> {
+    let (first, last) = header.strip_prefix("bytes=")?.split_once('-')?;
+    if size == 0 {
+        return None;
+    }
+    if first.is_empty() {
+        let suffix: u64 = last.parse().ok()?;
+        return (suffix > 0).then(|| (size.saturating_sub(suffix), size));
+    }
+    let first: u64 = first.parse().ok()?;
+    let end = if last.is_empty() { size } else { last.parse::<u64>().ok()?.saturating_add(1).min(size) };
+    (first < end).then_some((first, end))
+}
+
+fn disposition(name: &str) -> String {
+    use std::fmt::Write;
+    let mut value = String::from("attachment; filename=\"download\"; filename*=UTF-8''");
+    for byte in name.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_') {
+            value.push(char::from(byte));
+        } else {
+            let _ = write!(value, "%{byte:02X}");
+        }
+    }
+    value
+}
