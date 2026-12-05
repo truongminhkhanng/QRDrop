@@ -12,11 +12,11 @@ base64 = "0.22"
 getrandom = "0.4"
 qrdrop-core = { path = "../../crates/qrdrop-core" }
 subtle = "2.6"
+sha2 = "0.11"
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "sync"] }
 tus-axum = { git = "https://github.com/sagikazarmark/tus-rs", rev = "a68eb58facd922633b353c67b37c6782222b1dd6" }
 tus-protocol = { git = "https://github.com/sagikazarmark/tus-rs", rev = "a68eb58facd922633b353c67b37c6782222b1dd6", features = ["checksum", "storage-file", "state-file", "lock-file"] }
 
 [dev-dependencies]
-sha2 = "0.11"
-tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
