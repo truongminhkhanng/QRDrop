@@ -1,19 +1,17 @@
 //! Verified, no-clobber publication of an assembled file.
 
-use std::{
-    io::{self, Read, Write},
-    path::Path,
-};
+use std::{io, path::Path};
 
+use axum::body::Bytes;
+use futures_util::{TryStream, TryStreamExt};
 use qrdrop_core::FileOffer;
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncWriteExt;
 
-/// Publish exactly the approved bytes using a temporary file on the same
-/// filesystem. The destination path comes from the desktop's storage layer,
-/// which must own and validate the directory, including any parent folders.
-/// Never pass an unvalidated sender path here.
-pub fn publish_verified(
-    mut source: impl Read,
+/// Publish exactly the approved bytes using staging on the same filesystem.
+/// The destination comes from the desktop's validated storage layer.
+pub async fn publish_verified(
+    source: impl TryStream<Ok = Bytes, Error = io::Error>,
     expected: &FileOffer,
     destination: &Path,
 ) -> io::Result<()> {
@@ -22,29 +20,29 @@ pub fn publish_verified(
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
 
-    let mut staging = tempfile::NamedTempFile::new_in(parent)?;
+    let (file, staging) = tempfile::NamedTempFile::new_in(parent)?.into_parts();
+    let mut writer = tokio::fs::File::from_std(file);
     let mut hash = Sha256::new();
     let mut remaining = expected.bytes;
-    let mut buffer = [0; 64 * 1024];
-    while remaining != 0 {
-        let limit = usize::try_from(remaining.min(buffer.len() as u64)).unwrap();
-        let count = source.read(&mut buffer[..limit])?;
-        if count == 0 {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "file is incomplete"));
-        }
-        hash.update(&buffer[..count]);
-        staging.write_all(&buffer[..count])?;
-        remaining -= count as u64;
+    let mut source = std::pin::pin!(source);
+    while let Some(bytes) = source.try_next().await? {
+        remaining = remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file exceeds approved length"))?;
+        hash.update(&bytes);
+        writer.write_all(&bytes).await?;
     }
 
     let hash: [u8; 32] = hash.finalize().into();
-    if source.read(&mut buffer[..1])? != 0 || hash != expected.sha256 {
+    if remaining != 0 || hash != expected.sha256 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "file does not match the approved manifest",
         ));
     }
-    staging.as_file().sync_all()?;
+    writer.flush().await?;
+    writer.sync_all().await?;
+    drop(writer);
     staging.persist_noclobber(destination).map_err(|error| error.error)?;
     Ok(())
 }
@@ -52,9 +50,10 @@ pub fn publish_verified(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::stream;
 
-    #[test]
-    fn corrupt_data_stays_hidden_and_existing_files_are_not_replaced() {
+    #[tokio::test]
+    async fn corrupt_data_stays_hidden_and_existing_files_are_not_replaced() {
         let root = tempfile::tempdir().unwrap();
         let destination = root.path().join("photo.heic");
         let expected = FileOffer {
@@ -62,14 +61,22 @@ mod tests {
             bytes: 3,
             sha256: Sha256::digest(b"abc").into(),
         };
-        let corrupt = publish_verified(&b"abd"[..], &expected, &destination).unwrap_err();
+        let corrupt = publish_verified(
+            stream::iter([Ok(Bytes::from_static(b"abd"))]),
+            &expected,
+            &destination,
+        ).await.unwrap_err();
         assert_eq!(corrupt.kind(), io::ErrorKind::InvalidData);
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
 
-        publish_verified(&b"abc"[..], &expected, &destination).unwrap();
-        let collision = publish_verified(&b"abc"[..], &expected, &destination).unwrap_err();
+        std::fs::write(&destination, b"existing").unwrap();
+        let collision = publish_verified(
+            stream::iter([Ok(Bytes::from_static(b"abc"))]),
+            &expected,
+            &destination,
+        ).await.unwrap_err();
         assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read(destination).unwrap(), b"abc");
+        assert_eq!(std::fs::read(destination).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 }
