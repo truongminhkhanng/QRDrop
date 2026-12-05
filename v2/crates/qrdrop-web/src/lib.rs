@@ -22,12 +22,18 @@ struct Offer {
     sha256: [u8; 32],
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Joined {
     ticket: String,
     chunk_bytes: u32,
     #[serde(default = "legacy_parallel_limit")]
     parallel_chunks: usize,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct ResumeRecord {
+    fingerprint: String,
+    joined: Joined,
 }
 
 #[derive(Deserialize)]
@@ -45,6 +51,7 @@ struct TransferState {
     paused_ms: Cell<f64>,
     cancelled: Cell<bool>,
     ticket: RefCell<Option<String>>,
+    resume: RefCell<Option<ResumeRecord>>,
 }
 
 struct Controls {
@@ -170,8 +177,16 @@ pub fn start() -> std::result::Result<(), JsValue> {
         return Ok(());
     };
     input.set_disabled(false);
-    status.set_text_content(Some(if folder_supported { "Chọn tệp hoặc thư mục để gửi." } else { "Chọn các tệp bạn muốn gửi." }));
     let controls = Controls::bind(&document, &status)?;
+    let previous = load_resume(join);
+    status.set_text_content(Some(if previous.is_some() {
+        "Chọn lại đúng các tệp của lượt gửi trước để tiếp tục."
+    } else if folder_supported {
+        "Chọn tệp hoặc thư mục để gửi."
+    } else {
+        "Chọn các tệp bạn muốn gửi."
+    }));
+    controls.state.resume.replace(previous);
     bind_picker(&input, &folder, &status, join, folder_supported, controls.clone())?;
     if folder_supported {
         folder.set_disabled(false);
@@ -227,6 +242,9 @@ fn bind_picker(
                         true
                     };
                     let message = if confirmed {
+                        if ticket.is_some() {
+                            clear_resume(&join, &controls.state);
+                        }
                         "Đã hủy lượt gửi. Tệp đã lưu vẫn được giữ lại."
                     } else {
                         "Chưa xác nhận được lượt hủy. Hãy tắt nhận tệp trên máy tính."
@@ -234,11 +252,22 @@ fn bind_picker(
                     status.set_text_content(Some(message));
                 } else {
                     match result {
-                        Ok(()) => status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính.")),
-                        Err(error) => status.set_text_content(Some(&error)),
+                        Ok(()) => {
+                            clear_resume(&join, &controls.state);
+                            status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính."));
+                        }
+                        Err(error) => {
+                            input.set_value("");
+                            other.set_value("");
+                            input.set_disabled(false);
+                            other.set_disabled(!enable_other);
+                            status.set_text_content(Some(&error));
+                        }
                     }
                 }
-                if ticket.is_none() {
+                if controls.state.cancelled.get() && ticket.is_none() {
+                    input.set_value("");
+                    other.set_value("");
                     input.set_disabled(false);
                     other.set_disabled(!enable_other);
                 }
@@ -299,6 +328,34 @@ fn valid_secret(value: &str) -> bool {
     value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+fn resume_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok().flatten()
+}
+
+fn resume_key(join: &str) -> String {
+    format!("qrdrop-v2-resume:{}", STANDARD.encode(Sha256::digest(join.as_bytes())))
+}
+
+fn load_resume(join: &str) -> Option<ResumeRecord> {
+    let data = resume_storage()?.get_item(&resume_key(join)).ok().flatten()?;
+    let record: ResumeRecord = serde_json::from_str(&data).ok()?;
+    (valid_secret(&record.joined.ticket) && BENCHMARK_CHUNK_SIZES.contains(&record.joined.chunk_bytes))
+        .then_some(record)
+}
+
+fn store_resume(join: &str, record: &ResumeRecord) {
+    if let (Some(storage), Ok(encoded)) = (resume_storage(), serde_json::to_string(record)) {
+        let _ = storage.set_item(&resume_key(join), &encoded);
+    }
+}
+
+fn clear_resume(join: &str, control: &TransferState) {
+    control.resume.replace(None);
+    if let Some(storage) = resume_storage() {
+        let _ = storage.remove_item(&resume_key(join));
+    }
+}
+
 async fn send(files: Vec<File>, join: &str, status: &Element, control: &TransferState) -> Result<()> {
     let mut offers = Vec::with_capacity(files.len());
     for file in &files {
@@ -312,16 +369,31 @@ async fn send(files: Vec<File>, join: &str, status: &Element, control: &Transfer
     }
 
     control.ready().await?;
-    let joined: Joined = Request::post("/api/join")
-        .header("Authorization", &format!("Bearer {join}"))
-        .json(&offers)
-        .map_err(network)?
-        .send().await.map_err(network)
-        .and_then(|response| expect(response, 201))?
-        .json().await.map_err(network)?;
-    if !valid_secret(&joined.ticket) || !BENCHMARK_CHUNK_SIZES.contains(&joined.chunk_bytes) {
-        return Err("Máy tính trả về thông tin phiên không hợp lệ.".into());
-    }
+    let manifest = serde_json::to_vec(&offers).map_err(|_| "Không thể tạo danh sách tệp.".to_owned())?;
+    let fingerprint = STANDARD.encode(Sha256::digest(&manifest));
+    let record = control.resume.borrow().clone();
+    let joined = if let Some(record) = record {
+        if record.fingerprint != fingerprint {
+            return Err("Danh sách tệp đã thay đổi. Hãy chọn lại đúng các tệp để tiếp tục.".into());
+        }
+        record.joined
+    } else {
+        let joined: Joined = Request::post("/api/join")
+            .header("Authorization", &format!("Bearer {join}"))
+            .header("Content-Type", "application/json")
+            .body(js_sys::Uint8Array::from(manifest.as_slice()))
+            .map_err(network)?
+            .send().await.map_err(network)
+            .and_then(|response| expect(response, 201))?
+            .json().await.map_err(network)?;
+        if !valid_secret(&joined.ticket) || !BENCHMARK_CHUNK_SIZES.contains(&joined.chunk_bytes) {
+            return Err("Máy tính trả về thông tin phiên không hợp lệ.".into());
+        }
+        let record = ResumeRecord { fingerprint, joined: joined.clone() };
+        store_resume(join, &record);
+        control.resume.replace(Some(record));
+        joined
+    };
     control.ticket.replace(Some(joined.ticket.clone()));
     control.check()?;
     status.set_text_content(Some("Đang chờ xác nhận trên máy tính…"));

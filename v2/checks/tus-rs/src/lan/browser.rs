@@ -154,6 +154,11 @@ async fn wasm_browser_upload_and_download() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     assert!(!incoming.join("fixture.dng").exists());
+    browser.wait_for("remember pending transfer", "return document.querySelector('#status').textContent.startsWith('Đang chờ xác nhận')").await;
+    browser.script("setTimeout(() => location.reload(), 0); return true").await;
+    browser.wait_for("restore pending transfer after reload", "return document.querySelector('#status').textContent.startsWith('Chọn lại đúng')").await;
+    browser.upload(&upload).await;
+    browser.wait_for("continue the original request", "return document.querySelector('#status').textContent.startsWith('Đang chờ xác nhận')").await;
     server.approve().await.unwrap();
     browser.wait_for("verify and save upload", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
     assert_eq!(std::fs::read(incoming.join("fixture.dng")).unwrap(), data);

@@ -1,4 +1,5 @@
 import init from "./qrdrop_web.js";
+window.addEventListener("hashchange", () => window.location.reload());
 
 try {
   await init();
