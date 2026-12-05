@@ -74,3 +74,9 @@ Lượt CI 47513214720 hoàn thành cả 39 phép đo. V1 và V2 chạy cùng l�
 | 4 tệp 100 MiB | 1,167 | 4,445 |
 
 Với tệp 512 MiB, cấu hình 2 MiB / 4 luồng đạt 74,4 MiB/s. Cấu hình 4 MiB / 2 luồng đạt 85,7 MiB/s. Hai cấu hình 4 MiB / 16 luồng và 8 MiB / 4 luồng đều đạt khoảng 90,9 MiB/s. Báo cáo còn có tài nguyên tiến trình do GNU time ghi lại. Dùng lượt đo theo từng giai đoạn để xác định phần tốn thời gian khi tải lên, xác minh và lưu. [Báo cáo CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513214720/artifacts/15929713073)
+
+## Khởi động và bộ cài thử
+
+CI 47513795060 tạo bộ cài Windows x64, macOS Apple Silicon và Ubuntu x64, kèm tệp SHA-256. Trên Ubuntu, CI cài `.deb` bằng `apt` và mở ứng dụng trong Xvfb. Cửa sổ xuất hiện sau 1.157 ms với khoảng lấy mẫu 50 ms. Tại thời điểm đó, tiến trình QRDrop dùng 120.912 KiB RSS, đỉnh 122.560 KiB RSS và 0,12 giây CPU. Đây là một lần đo V2 trên CI. Cần đo V1 trên cùng môi trường để đối chiếu. [Số đo và ảnh cửa sổ](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15929438673)
+
+Tải bộ cài thử từ CI rồi chạy các ca trong [hướng dẫn kiểm thử thiết bị thật](QRDROP_V2_DEVICE_TESTING.md). [Windows](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930417495) · [macOS](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930277616) · [Ubuntu](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930456359)
