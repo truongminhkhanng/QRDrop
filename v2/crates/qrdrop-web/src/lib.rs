@@ -69,7 +69,7 @@ pub fn start() -> std::result::Result<(), JsValue> {
             let input = input.clone();
             spawn_local(async move {
                 match send(files, &join, &status).await {
-                    Ok(()) => status.set_text_content(Some("Đã gửi tệp. Máy tính sẽ kiểm tra và lưu.")),
+                    Ok(()) => status.set_text_content(Some("Đã tải tệp lên. Kiểm tra trạng thái lưu trên máy tính.")),
                     Err(error) => {
                         status.set_text_content(Some(&error));
                         input.set_disabled(false);
@@ -157,7 +157,7 @@ async fn wait_for_approval(ticket: &str) -> Result<Approved> {
                 if valid_secret(&approved.grant) {
                     return Ok(approved);
                 }
-                return Err("Máy tính trả về quyền gửi không hợp lệ.".into());
+                return Err("Không xác nhận được lượt gửi. Hãy quét mã QR mới.".into());
             }
             Ok(response) if response.status() != 202 => return Err(http_error(response.status())),
             _ => TimeoutFuture::new(1000).await,
@@ -195,7 +195,7 @@ async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u
         .filter(|value| value.strip_prefix("/files/").is_some_and(|id| {
             !id.is_empty() && id.bytes().all(|n| n.is_ascii_alphanumeric() || n == b'-' || n == b'_')
         }))
-        .ok_or_else(|| "Địa chỉ tải lên không hợp lệ.".to_owned())?;
+        .ok_or_else(|| "Không mở được lượt gửi. Hãy quét mã QR mới.".to_owned())?;
     let head = Request::get(&location).method("HEAD".parse().unwrap())
         .header("Tus-Resumable", PROTOCOL)
         .header("Authorization", grant)
@@ -206,7 +206,7 @@ async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u
     let offset: u64 = head.headers().get("upload-offset")
         .and_then(|header| header.parse().ok())
         .filter(|offset| *offset <= size)
-        .ok_or_else(|| "Máy tính trả về vị trí tải lên không hợp lệ.".to_owned())?;
+        .ok_or_else(|| "Không thể tiếp tục lượt gửi. Hãy quét mã QR mới.".to_owned())?;
     if offset == size {
         return Ok(());
     }
@@ -255,6 +255,6 @@ fn http_error(status: u16) -> String {
     match status {
         401 | 410 => "Phiên đã hết hạn. Hãy quét mã QR mới.".into(),
         422 => "Danh sách tệp vượt giới hạn hoặc có tên không hợp lệ.".into(),
-        _ => format!("Không thể gửi tệp (HTTP {status})."),
+        _ => "Chưa gửi được tệp. Kiểm tra QRDrop trên máy tính rồi quét mã QR mới.".into(),
     }
 }
