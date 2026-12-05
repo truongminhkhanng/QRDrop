@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/qrdrop-core"]
+resolver = "3"
