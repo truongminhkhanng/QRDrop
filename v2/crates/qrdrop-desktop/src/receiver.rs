@@ -17,6 +17,7 @@ const WEB: WebAssets = WebAssets {
 pub enum Command {
     Enable { address: Ipv4Addr, folder: PathBuf },
     Approve,
+    Share(Vec<PathBuf>),
     Disable,
     Shutdown,
 }
@@ -24,6 +25,7 @@ pub enum Command {
 pub enum Event {
     Snapshot(Snapshot),
     Ready(Option<&'static str>),
+    Shared(Option<String>),
 }
 
 #[derive(Default)]
@@ -47,6 +49,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         let mut running = None;
         let mut approved = false;
         let mut expected = 0;
+        let mut sharing: Option<tokio::task::JoinHandle<()>> = None;
         let mut timer = tokio::time::interval(Duration::from_millis(350));
         loop {
             let message = tokio::select! {
@@ -75,7 +78,26 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 Some("Hãy bật nhận tệp trước.")
                             }
                         }
+                        Some(Command::Share(files)) => {
+                            if let Some(listener) = &running {
+                                if let Some(previous) = sharing.take() {
+                                    previous.abort();
+                                }
+                                let prepare = listener.prepare_share(files);
+                                let events = events.clone();
+                                let context = context.clone();
+                                sharing = Some(tokio::spawn(async move {
+                                    let _ = events.send(Event::Shared(prepare.await.ok()));
+                                    context.request_repaint();
+                                }));
+                            }
+                            None
+                        }
                         Some(Command::Disable) => {
+                            if let Some(task) = sharing.take() {
+                                task.abort();
+                                let _ = task.await;
+                            }
                             if let Some(listener) = running.take() {
                                 let _ = listener.disable().await;
                             }
@@ -93,6 +115,10 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
             send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
             let _ = events.send(Event::Ready(message));
             context.request_repaint();
+        }
+        if let Some(task) = sharing {
+            task.abort();
+            let _ = task.await;
         }
         if let Some(listener) = running {
             let _ = listener.disable().await;
