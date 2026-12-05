@@ -166,6 +166,14 @@ jobs:
       - if: runner.os == 'Linux'
         name: Build and test Ubuntu package
         run: bash ../../packaging/linux.sh target/release/qrdrop-desktop dist
+      - name: Record installer SHA-256
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe', '.dmg', '.deb' })
+          if ($installers.Count -ne 1) { throw "Expected one installer for this platform." }
+          $installer = $installers[0]
+          $sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha256  $($installer.Name)" | Set-Content -LiteralPath "dist/SHA256SUMS.txt" -Encoding utf8NoBOM
       - uses: actions/upload-artifact@v4
         with:
           name: qrdrop-v2-installer-${{ matrix.os }}

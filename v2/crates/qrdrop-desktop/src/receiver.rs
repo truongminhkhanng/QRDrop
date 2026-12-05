@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use crate::{discovery::Discovery, settings::{RecentFile, Settings}};
+use crate::{discovery::Discovery, settings::{RecentFile, Settings, StagingRoot}};
 use eframe::egui::Context;
 use qrdrop_tus_rs_check::{LanReceiver, NearbyAccess, PeerShare, PendingManifest, SavedFile, WebAssets};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -67,6 +67,14 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         context.request_repaint();
         return;
     };
+    let staging = match StagingRoot::open() {
+        Ok(staging) => staging,
+        Err(_) => {
+            let _ = events.send(Event::Ready(Some("Không thể mở dữ liệu tạm. Hãy đóng cửa sổ QRDrop khác rồi thử lại.")));
+            context.request_repaint();
+            return;
+        }
+    };
     runtime.block_on(async move {
         let mut running = None;
         let mut generation = 0u64;
@@ -85,7 +93,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                 command = commands.recv() => {
                     match command {
                         Some(Command::Enable { address, folder }) if running.is_none() => {
-                            match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
+                            match LanReceiver::enable_with_web(address, staging.path(), WEB, &folder).await {
                                 Ok(listener) => {
                                     running = Some(listener);
                                     receive_config = Some((address, folder));
@@ -123,7 +131,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                         Some(Command::Approve(_) | Command::Reject(_)) => Some("Yêu cầu gửi tệp đã hết hạn."),
                         Some(Command::Share { address, files }) => {
                             if running.is_none() {
-                                match LanReceiver::enable_sharing(address, &std::env::temp_dir(), WEB).await {
+                                match LanReceiver::enable_sharing(address, staging.path(), WEB).await {
                                     Ok(listener) => { running = Some(listener); approved = false; expected = 0; }
                                     Err(_) => {
                                         let _ = events.send(Event::Shared(None));
@@ -269,7 +277,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             }
                             approved = false;
                             expected = 0;
-                            match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
+                            match LanReceiver::enable_with_web(address, staging.path(), WEB, &folder).await {
                                 Ok(listener) => {
                                     running = Some(listener);
                                     receive_config = Some((address, folder));
@@ -321,7 +329,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             }
                             approved = false;
                             expected = 0;
-                            match LanReceiver::enable_with_web(*address, &std::env::temp_dir(), WEB, folder).await {
+                            match LanReceiver::enable_with_web(*address, staging.path(), WEB, folder).await {
                                 Ok(listener) => {
                                     generation = generation.wrapping_add(1);
                                     running = Some(listener);

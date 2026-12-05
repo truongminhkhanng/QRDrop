@@ -35,6 +35,8 @@ use crate::download::{self, SharedDownload};
 use crate::{GRANT_BYTES, Receiver, TransferProfile, decode_bearer, random_secret, secret_text};
 use subtle::ConstantTimeEq;
 
+pub const STAGING_SESSION_PREFIX: &str = "qrdrop-session-";
+
 const REQUEST_ID: u64 = 1;
 const JOIN_TTL: Duration = Duration::from_secs(120);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
@@ -195,7 +197,7 @@ impl LanReceiver {
         }).transpose()?;
         let listener = TcpListener::bind((ip, 0)).await?;
         let address = listener.local_addr()?;
-        let staging = tempfile::tempdir_in(staging_root)?;
+        let staging = tempfile::Builder::new().prefix(STAGING_SESSION_PREFIX).tempdir_in(staging_root)?;
         let receive_staging = staging.path().join("incoming");
         let protocol = ProtocolHandle::new(
             Config::all_extensions()

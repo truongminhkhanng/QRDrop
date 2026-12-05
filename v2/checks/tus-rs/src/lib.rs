@@ -22,7 +22,7 @@ mod lan;
 mod peer;
 mod publish;
 
-pub use lan::{LanReceiver, NearbyAccess, PendingManifest, SavedFile, WebAssets};
+pub use lan::{LanReceiver, NearbyAccess, PendingManifest, STAGING_SESSION_PREFIX, SavedFile, WebAssets};
 pub use peer::PeerShare;
 pub use publish::publish_verified;
 use publish::{Destination, publish_at};

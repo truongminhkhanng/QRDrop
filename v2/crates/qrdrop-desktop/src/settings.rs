@@ -15,13 +15,55 @@ pub struct RecentFile {
     pub bytes: u64,
 }
 
+/// The lock prevents a newly started app from removing another app's live
+/// staging files. Only session directories in the app's cache are recovered.
+pub struct StagingRoot {
+    root: PathBuf,
+    _lock: fs::File,
+}
+
+impl StagingRoot {
+    pub fn open() -> io::Result<Self> {
+        let dirs = project_dirs().ok_or_else(|| io::Error::new(
+            io::ErrorKind::NotFound, "application cache directory is unavailable",
+        ))?;
+        Self::open_in(dirs.cache_dir().join("staging-v2"))
+    }
+
+    fn open_in(root: PathBuf) -> io::Result<Self> {
+        fs::create_dir_all(&root)?;
+        let lock = fs::File::options().read(true).write(true).create(true).truncate(false)
+            .open(root.join(".active.lock"))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        for entry in fs::read_dir(&root)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir()
+                && entry.file_name().to_str().is_some_and(|name| name.starts_with(qrdrop_tus_rs_check::STAGING_SESSION_PREFIX))
+            {
+                // A stale directory that cannot be removed does not prevent
+                // creating a new uniquely named session.
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+        Ok(Self { root, _lock: lock })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.root
+    }
+}
+
+fn project_dirs() -> Option<ProjectDirs> {
+    ProjectDirs::from("com", "QRDrop", "QRDrop V2")
+}
+
 pub struct Settings {
     path: Option<PathBuf>,
 }
 
 impl Settings {
     pub fn open() -> Self {
-        let path = ProjectDirs::from("com", "QRDrop", "QRDrop V2")
+        let path = project_dirs()
             .map(|dirs| dirs.config_dir().join("receive-folder.json"));
         Self { path }
     }
@@ -110,6 +152,25 @@ mod tests {
         let restarted = Settings { path: Some(path) };
         assert_eq!(restarted.recent_files()[0].path, "fixture-24");
         assert_eq!(restarted.recent_files()[19].path, "fixture-5");
+    }
+
+    #[test]
+    fn startup_recovers_its_own_stale_staging_only() {
+        let root = tempfile::tempdir().unwrap();
+        let staging = root.path().join("staging");
+        let unrelated = staging.join("other-data");
+        let stale = staging.join("qrdrop-session-test");
+        fs::create_dir_all(&unrelated).unwrap();
+        fs::create_dir(&stale).unwrap();
+        fs::write(stale.join("partial"), b"test").unwrap();
+
+        let live = StagingRoot::open_in(staging.clone()).unwrap();
+        assert!(!stale.exists());
+        assert!(unrelated.is_dir());
+        fs::create_dir(&stale).unwrap();
+        assert!(StagingRoot::open_in(staging).is_err());
+        assert!(stale.is_dir());
+        drop(live);
     }
 
 }
