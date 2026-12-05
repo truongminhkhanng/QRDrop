@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     path::PathBuf,
     sync::{Arc, mpsc::Sender},
     time::Duration,
@@ -7,7 +7,7 @@ use std::{
 
 use crate::{discovery::Discovery, settings::{RecentFile, Settings}};
 use eframe::egui::Context;
-use qrdrop_tus_rs_check::{LanReceiver, PeerShare, PendingManifest, SavedFile, WebAssets};
+use qrdrop_tus_rs_check::{LanReceiver, NearbyAccess, PeerShare, PendingManifest, SavedFile, WebAssets};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WEB: WebAssets = WebAssets {
@@ -17,7 +17,8 @@ const WEB: WebAssets = WebAssets {
 
 pub enum Command {
     Enable { address: Ipv4Addr, folder: PathBuf },
-    Approve,
+    Approve(u64),
+    Reject(u64),
     Share { address: Ipv4Addr, files: Vec<PathBuf> },
     Refresh { address: Ipv4Addr, folder: PathBuf },
     OpenPeer(String),
@@ -26,7 +27,7 @@ pub enum Command {
     RequestNearby(SocketAddr),
     Advertise(SocketAddr),
     StorePeer(Arc<PeerShare>),
-    ApproveNearby(IpAddr),
+    ApproveNearby(NearbyAccess),
     SavePeer { file: usize, folder: PathBuf },
     CancelPeer,
     Disable,
@@ -49,12 +50,14 @@ pub enum Event {
 pub struct Snapshot {
     pub enabled: bool,
     pub receiving: bool,
+    pub generation: u64,
+    pub sharing_live: bool,
     pub qr_url: Option<String>,
     pub pending: Option<PendingManifest>,
     pub approved: bool,
     pub saved: usize,
     pub expected: usize,
-    pub nearby: Option<IpAddr>,
+    pub nearby: Option<NearbyAccess>,
 }
 
 pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, context: Context) {
@@ -66,6 +69,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
     };
     runtime.block_on(async move {
         let mut running = None;
+        let mut generation = 0u64;
+        let mut receive_config: Option<(Ipv4Addr, PathBuf)> = None;
         let mut approved = false;
         let mut expected = 0;
         let mut peer: Option<Arc<PeerShare>> = None;
@@ -76,15 +81,23 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         let mut timer = tokio::time::interval(Duration::from_millis(350));
         loop {
             let message = tokio::select! {
+                biased;
                 command = commands.recv() => {
                     match command {
                         Some(Command::Enable { address, folder }) if running.is_none() => {
                             match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
-                                Ok(listener) => { running = Some(listener); approved = false; expected = 0; None }
+                                Ok(listener) => {
+                                    running = Some(listener);
+                                    receive_config = Some((address, folder));
+                                    generation = generation.wrapping_add(1);
+                                    approved = false;
+                                    expected = 0;
+                                    None
+                                }
                                 Err(_) => Some("Không thể bật nhận tệp. Kiểm tra mạng nội bộ và thư mục nhận."),
                             }
                         }
-                        Some(Command::Approve) => {
+                        Some(Command::Approve(request)) if request == generation => {
                             if let Some(listener) = &running {
                                 if let Some(pending) = listener.pending().await {
                                     if listener.approve().await.is_ok() {
@@ -101,6 +114,13 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 Some("Hãy bật nhận tệp trước.")
                             }
                         }
+                        Some(Command::Reject(request)) if request == generation => {
+                            match &running {
+                                Some(listener) if listener.reject().await => Some("Đã từ chối yêu cầu gửi tệp."),
+                                _ => Some("Yêu cầu gửi tệp đã hết hạn."),
+                            }
+                        }
+                        Some(Command::Approve(_) | Command::Reject(_)) => Some("Yêu cầu gửi tệp đã hết hạn."),
                         Some(Command::Share { address, files }) => {
                             if running.is_none() {
                                 match LanReceiver::enable_sharing(address, &std::env::temp_dir(), WEB).await {
@@ -250,11 +270,20 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             approved = false;
                             expected = 0;
                             match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
-                                Ok(listener) => { running = Some(listener); None }
-                                Err(_) => Some("Chưa tạo được mã QR mới. Kiểm tra mạng nội bộ rồi thử lại."),
+                                Ok(listener) => {
+                                    running = Some(listener);
+                                    receive_config = Some((address, folder));
+                                    generation = generation.wrapping_add(1);
+                                    None
+                                }
+                                Err(_) => {
+                                    receive_config = None;
+                                    Some("Chưa tạo được mã QR mới. Kiểm tra mạng nội bộ rồi thử lại.")
+                                }
                             }
                         }
                         Some(Command::Disable) => {
+                            receive_config = None;
                             if let Some(discovery) = &mut discovery { discovery.withdraw(); }
                             if let Some(task) = sharing.take() {
                                 task.abort();
@@ -280,11 +309,35 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             let _ = events.send(Event::Devices(devices));
                         }
                     }
-                    send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
+                    let renew = match running.as_ref() {
+                        Some(listener) => listener.should_renew_receive().await,
+                        None => false,
+                    };
+                    let staging_is_active = sharing.as_ref().is_some_and(|task| !task.is_finished());
+                    if renew && !staging_is_active {
+                        if let Some((address, folder)) = receive_config.as_ref() {
+                            if let Some(listener) = running.take() {
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
+                            }
+                            approved = false;
+                            expected = 0;
+                            match LanReceiver::enable_with_web(*address, &std::env::temp_dir(), WEB, folder).await {
+                                Ok(listener) => {
+                                    generation = generation.wrapping_add(1);
+                                    running = Some(listener);
+                                }
+                                Err(_) => {
+                                    receive_config = None;
+                                    let _ = events.send(Event::Ready(Some("Chưa tạo được mã QR mới. Kiểm tra mạng nội bộ rồi bật nhận tệp lại.")));
+                                }
+                            }
+                        }
+                    }
+                    send_snapshot(&events, &context, running.as_ref(), approved, expected, generation).await;
                     continue;
                 }
             };
-            send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
+            send_snapshot(&events, &context, running.as_ref(), approved, expected, generation).await;
             let _ = events.send(Event::Ready(message));
             context.request_repaint();
         }
@@ -309,6 +362,7 @@ async fn send_snapshot(
     running: Option<&LanReceiver>,
     approved: bool,
     expected: usize,
+    generation: u64,
 ) {
     let mut snapshot = Snapshot::default();
     if let Some(listener) = running {
@@ -316,6 +370,8 @@ async fn send_snapshot(
         snapshot = Snapshot {
             enabled: true,
             receiving: listener.is_receiving(),
+            generation,
+            sharing_live: listener.has_live_share().await,
             qr_url: listener.qr_url().await,
             pending: listener.pending().await,
             approved,

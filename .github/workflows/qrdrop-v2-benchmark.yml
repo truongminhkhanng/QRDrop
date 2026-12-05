@@ -41,14 +41,19 @@ jobs:
             df -T /tmp
             rustc +stable --version
           } > "$report/runner.txt"
+          failures=0
           measure() {
             local case_name=$1 engine=$2
             shift 2
-            /usr/bin/time -v -o "$report/$case_name-$engine.resources.txt" "$@" \
+            if ! /usr/bin/time -v -o "$report/$case_name-$engine.resources.txt" "$@" \
               | tee "$report/$case_name-$engine.log" \
-              | sed -n 's/^QRDROP_BENCH //p' >> "$report/transfer.jsonl"
-            test -s "$report/$case_name-$engine.log"
-            grep -q '^QRDROP_BENCH ' "$report/$case_name-$engine.log"
+              | sed -n 's/^QRDROP_BENCH //p' >> "$report/transfer.jsonl"; then
+              printf '%s\t%s\n' "$case_name" "$engine" >> "$report/failed-cases.tsv"
+              failures=1
+            elif ! grep -q '^QRDROP_BENCH ' "$report/$case_name-$engine.log"; then
+              printf '%s\t%s\n' "$case_name" "$engine" >> "$report/failed-cases.tsv"
+              failures=1
+            fi
           }
           compare() {
             local bytes=$1 files=$2 name=$3
@@ -72,6 +77,7 @@ jobs:
               done
             done
           fi
+          exit "$failures"
       - name: Print measured transfer results
         if: always()
         run: |

@@ -122,6 +122,10 @@ impl Desktop {
                         self.qr = snapshot.qr_url.as_deref().and_then(|url| qr_texture(context, url));
                         self.qr_url.clone_from(&snapshot.qr_url);
                     }
+                    if !snapshot.sharing_live && !self.sharing {
+                        self.share_qr = None;
+                        self.share_url = None;
+                    }
                     if !snapshot.enabled {
                         if self.snapshot.receiving {
                             self.folder.clone_from(&self.default_folder);
@@ -210,7 +214,7 @@ impl eframe::App for Desktop {
                         }
                     }
                 }
-                if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.pending.is_none() && !self.snapshot.approved && self.share_qr.is_none() && !self.sharing, egui::Button::new("Làm mới QR")).clicked() {
+                if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.pending.is_none() && (!self.snapshot.approved || self.snapshot.saved == self.snapshot.expected) && !self.snapshot.sharing_live && !self.sharing, egui::Button::new("Làm mới QR")).clicked() {
                     if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
                         self.request(Command::Refresh { address, folder });
                     }
@@ -239,9 +243,14 @@ impl eframe::App for Desktop {
                                     }
                                 });
                                 ui.label(format!("Còn {} giây để cho phép.", pending.time_left.as_secs() + 1));
-                                if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
-                                    self.request(Command::Approve);
-                                }
+                                ui.horizontal(|ui| {
+                                    if ui.add_enabled(!self.busy, egui::Button::new("Từ chối")).clicked() {
+                                        self.request(Command::Reject(self.snapshot.generation));
+                                    }
+                                    if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
+                                        self.request(Command::Approve(self.snapshot.generation));
+                                    }
+                                });
                             } else if self.snapshot.approved {
                                 ui.heading("Đang nhận tệp");
                                 ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
@@ -251,7 +260,7 @@ impl eframe::App for Desktop {
                                 ui.label("Dùng camera điện thoại quét mã.");
                             } else {
                                 ui.heading("Mã QR đã hết hạn");
-                                ui.label("Chọn Làm mới QR để tạo mã mới.");
+                                ui.label("Đang chờ mã mới. Bạn có thể chọn Làm mới QR.");
                             }
                         } else {
                             ui.heading("Đang tắt nhận tệp");
@@ -304,10 +313,10 @@ impl eframe::App for Desktop {
                     ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
                     ui.image((qr.id(), egui::vec2(210.0, 210.0)));
                 }
-                if let Some(peer) = self.snapshot.nearby {
-                    ui.label(format!("Thiết bị {} muốn tải tệp đang chia sẻ.", peer));
+                if let Some(access) = self.snapshot.nearby.clone() {
+                    ui.label(format!("Thiết bị {} muốn tải tệp đang chia sẻ.", access.peer));
                     if ui.add_enabled(!self.busy, egui::Button::new("Cho phép tải tệp")).clicked() {
-                        self.request(Command::ApproveNearby(peer));
+                        self.request(Command::ApproveNearby(access));
                     }
                 }
                 ui.collapsing("Nhận từ máy tính khác", |ui| {

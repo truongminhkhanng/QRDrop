@@ -40,3 +40,5 @@ Một lượt trên cùng runner Ubuntu, fixture tổng hợp và các API nhậ
 | 100 tệp, 4 KiB mỗi tệp | 2,564 giây | 0,275 giây |
 
 Số đo này không dự báo tốc độ trên điện thoại hoặc mạng Wi-Fi. Chưa dùng hai mẫu đơn để chọn cấu hình mặc định. [Log và số đo CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47511139491)
+
+Lượt đầy đủ kế tiếp đã đo xong đến 1 GiB. Harness V1 dừng ở ca 5 GiB vì bộ test hết thời gian chờ xác minh. Đã tăng thời gian chờ riêng cho benchmark và cho các ca còn lại tiếp tục nếu một ca lỗi. [Lượt đo bị dừng](https://github.com/truongminhkhanng/QRDrop/actions/runs/47511783921)

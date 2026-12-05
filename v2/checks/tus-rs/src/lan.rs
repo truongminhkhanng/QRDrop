@@ -78,6 +78,12 @@ pub struct SavedFile {
     pub bytes: u64,
 }
 
+#[derive(Clone)]
+pub struct NearbyAccess {
+    pub peer: IpAddr,
+    ticket: [u8; GRANT_BYTES],
+}
+
 struct NearbyRequest {
     peer: IpAddr,
     ticket: [u8; GRANT_BYTES],
@@ -275,6 +281,35 @@ impl LanReceiver {
         })
     }
 
+    /// Rotate an unused, expired or cancelled receive QR. Active shares keep
+    /// their socket and must be stopped by the desktop first.
+    pub async fn should_renew_receive(&self) -> bool {
+        if !self.state.receiving || self.has_live_share().await {
+            return false;
+        }
+        let pairing = self.state.pairing.lock().await;
+        match &*pairing {
+            Pairing::Open(_) => self.state.started.elapsed() >= JOIN_TTL,
+            Pairing::Pending { expires, .. } => Instant::now() >= *expires,
+            Pairing::Cancelled(_) => true,
+            Pairing::Approved { .. } | Pairing::Closed => false,
+        }
+    }
+
+    pub async fn reject(&self) -> bool {
+        let mut pairing = self.state.pairing.lock().await;
+        let Pairing::Pending { ticket, expires, .. } = &*pairing else {
+            return false;
+        };
+        if Instant::now() >= *expires {
+            return false;
+        }
+        let ticket = *ticket;
+        self.state.receiver.revoke().await;
+        *pairing = Pairing::Cancelled(ticket);
+        true
+    }
+
     /// This method is available to the native desktop only.
     pub async fn approve(&self) -> io::Result<()> {
         let mut pairing = self.state.pairing.lock().await;
@@ -315,18 +350,22 @@ impl LanReceiver {
         self.state.share.read().await.as_ref().is_some_and(|share| share.is_live())
     }
 
-    pub async fn pending_share_access(&self) -> Option<IpAddr> {
+    pub async fn pending_share_access(&self) -> Option<NearbyAccess> {
         let request = self.state.nearby.lock().await;
         request.as_ref().filter(|request| !request.approved && Instant::now() < request.expires)
-            .map(|request| request.peer)
+            .map(|request| NearbyAccess { peer: request.peer, ticket: request.ticket })
     }
 
-    pub async fn approve_share_access(&self, peer: IpAddr) -> bool {
+    pub async fn approve_share_access(&self, access: NearbyAccess) -> bool {
         let mut requests = self.state.nearby.lock().await;
         let Some(request) = requests.as_mut() else {
             return false;
         };
-        if request.peer != peer || request.approved || Instant::now() >= request.expires {
+        if request.peer != access.peer
+            || !bool::from(request.ticket.ct_eq(&access.ticket))
+            || request.approved
+            || Instant::now() >= request.expires
+        {
             return false;
         }
         request.approved = true;
@@ -687,6 +726,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejecting_request_revokes_pairing_and_requests_a_new_qr() {
+        let root = tempfile::tempdir().unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None, true).await.unwrap();
+        let qr = server.qr_url().await.unwrap();
+        let join = format!("Bearer {}", qr.split_once("#join=").unwrap().1);
+        let sha256: [u8; 32] = Sha256::digest(b"").into();
+        let manifest = serde_json::to_vec(&serde_json::json!([
+            { "path": "sample.bin", "bytes": 0, "sha256": sha256 }
+        ])).unwrap();
+        let response = http(server.address(), "POST", "/api/join",
+            &[("Authorization", &join), ("Content-Type", "application/json")], &manifest).await;
+        assert!(response.starts_with("HTTP/1.1 201"));
+        let response = response_body(&response);
+        let ticket = format!("Bearer {}", response["ticket"].as_str().unwrap());
+        assert!(!server.should_renew_receive().await);
+        assert!(server.reject().await);
+        assert!(server.should_renew_receive().await);
+        assert!(server.approve().await.is_err());
+        let status = http(server.address(), "GET", "/api/status", &[("Authorization", &ticket)], b"").await;
+        assert!(status.starts_with("HTTP/1.1 410"));
+        server.disable().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn nearby_share_requires_explicit_desktop_confirmation() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("sample.bin");
@@ -703,8 +766,11 @@ mod tests {
         assert!(pending.starts_with("HTTP/1.1 202"));
         let denied = http(address, "GET", "/api/share", &headers, b"").await;
         assert!(denied.starts_with("HTTP/1.1 401"));
-        assert!(!server.approve_share_access("192.168.1.20".parse().unwrap()).await);
-        assert!(server.approve_share_access(Ipv4Addr::LOCALHOST.into()).await);
+        let pending = server.pending_share_access().await.unwrap();
+        let mut wrong = pending.clone();
+        wrong.ticket[0] ^= 0x01;
+        assert!(!server.approve_share_access(wrong).await);
+        assert!(server.approve_share_access(pending).await);
         let response = http(address, "GET", "/api/share/access", &headers, b"").await;
         assert!(response.starts_with("HTTP/1.1 200"));
         let grant = response_body(&response);

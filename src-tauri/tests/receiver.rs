@@ -28,12 +28,13 @@ impl Harness {
         self.request(Method::PUT,&format!("/api/files/{id}/chunks")).bearer_auth(grant).header("content-type","application/octet-stream").header("x-qrdrop-offset",offset).header("x-qrdrop-length",data.len()).header("x-qrdrop-sha256",hex::encode(Sha256::digest(data))).body(data.to_vec()).send().await.expect("chunk request")
     }
     async fn finish(&self, grant: &str, attempt: &str, id: &str, data: &[u8]) {
-        self.finish_digest(grant, attempt, id, &hex::encode(Sha256::digest(data))).await;
+        self.finish_digest(grant, attempt, id, &hex::encode(Sha256::digest(data)), Duration::from_secs(10)).await;
     }
-    async fn finish_digest(&self, grant: &str, attempt: &str, id: &str, digest: &str) {
+    async fn finish_digest(&self, grant: &str, attempt: &str, id: &str, digest: &str, timeout: Duration) {
         let response=self.request(Method::POST,&format!("/api/files/{id}/finish")).bearer_auth(grant).json(&json!({"sha256":digest})).send().await.expect("finish");
         assert_eq!(response.status(),StatusCode::ACCEPTED);
-        for _ in 0..500 {
+        let deadline = tokio::time::Instant::now() + timeout;
+        while tokio::time::Instant::now() < deadline {
             let status=self.status(attempt).await;
             if status["files"].as_array().expect("files").iter().any(|file| file["id"]==id && file["status"]=="complete") { return; }
             assert_ne!(status["state"],"FAILED", "{status}");
@@ -405,7 +406,7 @@ async fn tcp_upload_v1_benchmark() {
             assert_eq!(received.status(), StatusCode::OK);
             offset += length as u64;
         }
-        h.finish_digest(grant, attempt, id, &digest).await;
+        h.finish_digest(grant, attempt, id, &digest, Duration::from_secs(240)).await;
     }
     let seconds = started.elapsed().as_secs_f64();
     let total = size * count as u64;
