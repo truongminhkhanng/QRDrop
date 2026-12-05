@@ -54,7 +54,7 @@ Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, n�
 
 ### Gửi tệp từ máy tính
 
-Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi**. Bạn có thể làm việc này khi nhận tệp đang tắt. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
+Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi** hoặc **Chọn thư mục để gửi**. Bạn cũng có thể kéo tệp hoặc thư mục vào cửa sổ. Có thể gửi khi nhận tệp đang tắt. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Điện thoại tải từng tệp bằng trình duyệt. Khi nhận bằng QRDrop trên máy tính, ứng dụng giữ cấu trúc thư mục. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
 
 ### Kiểm thử bản phát triển
 

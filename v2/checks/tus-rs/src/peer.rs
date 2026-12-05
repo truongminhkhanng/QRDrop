@@ -3,12 +3,13 @@
 use std::{io, net::Ipv4Addr, num::NonZeroU32, path::Path, time::Duration};
 
 use axum::body::Bytes;
+use cap_std::{ambient_authority, fs::Dir};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use qrdrop_core::{ChunkLayout, FileOffer, MIB, Manifest, ManifestLimits};
 use reqwest::{Client, Response, StatusCode, Url, header};
 use serde::Deserialize;
 
-use crate::publish_verified;
+use crate::publish::{Destination, publish_at};
 
 const RANGE_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
 const PARALLEL_RANGES: usize = 4;
@@ -71,9 +72,6 @@ impl PeerShare {
         }
         let bytes = read_bounded(listing, u64::from(MIB)).await?;
         let listing: Listing = serde_json::from_slice(&bytes).map_err(|_| bad("invalid shared file list"))?;
-        if listing.files.iter().any(|file| file.name.contains('/')) {
-            return Err(bad("invalid shared filename"));
-        }
         let manifest = Manifest::validate(
             listing.files.into_iter().map(|file| FileOffer {
                 path: file.name,
@@ -97,7 +95,8 @@ impl PeerShare {
     /// Receive a file into a desktop-selected directory.
     pub async fn save(&self, index: usize, directory: &Path) -> io::Result<()> {
         let file = self.files().get(index).ok_or_else(|| bad("invalid file index"))?;
-        let destination = directory.canonicalize()?.join(&file.path);
+        let directory = Dir::open_ambient_dir(directory.canonicalize()?, ambient_authority())?;
+        let destination = Destination::relative(&directory, Path::new(&file.path))?;
         let mut url = self.url.join(&format!("api/download/{index}")).map_err(|_| bad("invalid LAN link"))?;
         url.query_pairs_mut().append_pair("ticket", &self.ticket);
         let layout = ChunkLayout::new(file.bytes, RANGE_BYTES);
@@ -113,7 +112,7 @@ impl PeerShare {
             })
             .buffered(PARALLEL_RANGES)
             .map_ok(Bytes::from);
-        publish_verified(contents, file, &destination).await
+        publish_at(contents, file, destination).await
     }
 }
 

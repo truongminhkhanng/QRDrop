@@ -2,7 +2,7 @@
 
 use std::{
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -16,6 +16,7 @@ use axum::{
 };
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
+use qrdrop_core::{FileOffer, Manifest, ManifestLimits};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::{
@@ -29,6 +30,7 @@ use crate::{GRANT_BYTES, decode_bearer, lan::LanState, random_secret, secret_tex
 const SHARE_TTL: Duration = Duration::from_secs(30 * 60);
 const TOTAL_SHARE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const BUFFER: usize = 64 * 1024;
+const FILE_LIMIT: usize = 1000;
 
 pub(crate) struct SharedDownload {
     secret: [u8; GRANT_BYTES],
@@ -57,17 +59,12 @@ pub(crate) struct DownloadQuery {
 
 impl SharedDownload {
     pub(crate) async fn stage(root: &std::path::Path, paths: Vec<PathBuf>) -> io::Result<Self> {
-        if paths.is_empty() || paths.len() > 1000 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid file count"));
-        }
+        let sources = collect_files(paths).await?;
         let directory = tempfile::tempdir_in(root)?;
-        let mut files = Vec::with_capacity(paths.len());
-        let mut total = 0;
+        let mut files = Vec::with_capacity(sources.len());
+        let mut total = 0_u64;
         let mut buffer = vec![0; BUFFER];
-        for (index, path) in paths.into_iter().enumerate() {
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid filename"));
-            };
+        for (index, (path, name)) in sources.into_iter().enumerate() {
             let listed = tokio::fs::symlink_metadata(&path).await?;
             if !listed.is_file() {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "select regular files"));
@@ -98,8 +95,19 @@ impl SharedDownload {
                 return Err(file_changed());
             }
             staged.flush().await?;
-            files.push(Entry { name: name.into(), bytes: before.len(), sha256: hash.finalize().into() });
+            files.push(Entry { name, bytes: before.len(), sha256: hash.finalize().into() });
         }
+        Manifest::validate(
+            files.iter().map(|file| FileOffer {
+                path: file.name.clone(), bytes: file.bytes, sha256: file.sha256,
+            }).collect(),
+            ManifestLimits {
+                files: FILE_LIMIT,
+                bytes_per_file: TOTAL_SHARE_BYTES,
+                bytes_per_transfer: TOTAL_SHARE_BYTES,
+                path_bytes: 1024,
+            },
+        ).map_err(|_| invalid_selection())?;
         Ok(Self {
             secret: random_secret().map_err(io::Error::other)?,
             expires: Instant::now() + SHARE_TTL,
@@ -116,6 +124,56 @@ impl SharedDownload {
     fn accepts(&self, candidate: &[u8; GRANT_BYTES]) -> bool {
         Instant::now() < self.expires && bool::from(self.secret.ct_eq(candidate))
     }
+}
+
+async fn collect_files(paths: Vec<PathBuf>) -> io::Result<Vec<(PathBuf, String)>> {
+    if paths.is_empty() || paths.len() > FILE_LIMIT {
+        return Err(invalid_selection());
+    }
+    let mut pending = paths
+        .into_iter()
+        .map(|path| {
+            let name = file_name(&path)?.to_owned();
+            Ok((path, name))
+        })
+        .collect::<io::Result<Vec<_>>>()?;
+    let mut files = Vec::new();
+    let mut scanned = 0;
+    while let Some((path, name)) = pending.pop() {
+        scanned += 1;
+        if scanned > 4 * FILE_LIMIT || name.len() > 1024 {
+            return Err(invalid_selection());
+        }
+        let meta = tokio::fs::symlink_metadata(&path).await?;
+        if meta.is_dir() {
+            let mut entries = tokio::fs::read_dir(&path).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                if pending.len() + scanned >= 4 * FILE_LIMIT {
+                    return Err(invalid_selection());
+                }
+                let child = entry.path();
+                let child_name = format!("{name}/{}", file_name(&child)?);
+                pending.push((child, child_name));
+            }
+        } else if meta.is_file() && files.len() < FILE_LIMIT {
+            files.push((path, name));
+        } else {
+            return Err(invalid_selection());
+        }
+    }
+    if files.is_empty() {
+        return Err(invalid_selection());
+    }
+    files.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+    Ok(files)
+}
+
+fn file_name(path: &Path) -> io::Result<&str> {
+    path.file_name().and_then(|name| name.to_str()).ok_or_else(invalid_selection)
+}
+
+fn invalid_selection() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "invalid file or folder selection")
 }
 
 fn file_changed() -> io::Error {
@@ -174,7 +232,7 @@ pub(crate) async fn download(
     let mut response = Response::builder()
         .status(if requested.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::CONTENT_TYPE, "application/octet-stream")
-        .header(header::CONTENT_DISPOSITION, disposition(&entry.name))
+        .header(header::CONTENT_DISPOSITION, disposition(entry.name.rsplit('/').next().unwrap_or(&entry.name)))
         .header(header::REFERRER_POLICY, "no-referrer")
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, end - start);

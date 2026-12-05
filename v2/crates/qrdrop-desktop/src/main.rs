@@ -94,6 +94,15 @@ impl Desktop {
         }
     }
 
+    fn start_share(&mut self, files: Vec<PathBuf>) {
+        if let Some(address) = self.address.filter(|_| !self.sharing && !self.busy) {
+            self.message = None;
+            self.sharing = self.commands.send(Command::Share { address, files }).is_ok();
+        } else {
+            self.message = Some("Chưa thể chia sẻ. Kiểm tra kết nối mạng hoặc chờ lượt gửi hiện tại.");
+        }
+    }
+
     fn receive_events(&mut self, context: &egui::Context) {
         while let Ok(event) = self.events.try_recv() {
             match event {
@@ -139,6 +148,12 @@ impl Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive_events(context);
+        let dropped: Vec<_> = context.input(|input| {
+            input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect()
+        });
+        if !dropped.is_empty() {
+            self.start_share(dropped);
+        }
         let green = egui::Color32::from_rgb(24, 91, 60);
         egui::TopBottomPanel::bottom("actions").show(context, |ui| {
             ui.add_space(8.0);
@@ -229,8 +244,13 @@ impl eframe::App for Desktop {
 
                 ui.horizontal_wrapped(|ui| {
                     if ui.add_enabled(self.address.is_some() && !self.sharing && !self.busy, egui::Button::new("Chọn tệp để gửi")).clicked() {
-                        if let (Some(address), Some(files)) = (self.address, rfd::FileDialog::new().pick_files()) {
-                            self.sharing = self.commands.send(Command::Share { address, files }).is_ok();
+                        if let Some(files) = rfd::FileDialog::new().pick_files() {
+                            self.start_share(files);
+                        }
+                    }
+                    if ui.add_enabled(self.address.is_some() && !self.sharing && !self.busy, egui::Button::new("Chọn thư mục để gửi")).clicked() {
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            self.start_share(vec![folder]);
                         }
                     }
                     if let Some(url) = &self.share_url {
