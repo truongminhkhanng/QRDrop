@@ -19,9 +19,11 @@ use tower::ServiceExt;
 
 mod download;
 mod lan;
+mod peer;
 mod publish;
 
 pub use lan::{LanReceiver, PendingManifest, WebAssets};
+pub use peer::PeerShare;
 pub use publish::publish_verified;
 
 const GRANT_BYTES: usize = 32;
