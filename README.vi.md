@@ -6,6 +6,20 @@ Gửi tệp từ điện thoại sang máy tính bằng cách quét mã QR. Đi�
 
 [PhoneDrop 1.0.7](phonedrop/README.md) cũng có bản cho Windows x64 và Linux x86_64.
 
+Bộ cài **1.0.0 đã phát hành** chỉ hỗ trợ mạng nội bộ. Nhánh source này đang phát triển **1.1.0**, bổ sung nhận tệp qua Internet bằng máy chủ trung chuyển HTTPS. Máy chủ chưa được triển khai và chưa có bộ cài 1.1.0 phát hành. Hướng dẫn cài đặt và dùng mạng nội bộ bên dưới áp dụng cho 1.0.0.
+
+**QRDrop V2 đang phát triển.** Bản dành cho mạng nội bộ có mã nguồn và hướng dẫn build riêng. Xem [README QRDrop V2](v2/README.md#tiếng-việt) để biết tiến độ.
+
+## Nhận qua Internet trong 1.1.0
+
+Khi máy chủ đã triển khai và bộ cài đã được cấu hình, giữ **Kết nối mạng** ở **Tự động chọn**, bật nhận rồi quét QR trên điện thoại. Máy tính có thể dùng mạng dây hoặc Wi-Fi; điện thoại có thể dùng mạng khác hoặc dữ liệu di động. Cả hai cần Internet và QRDrop phải đang mở trên máy tính. Người dùng không cần cấu hình cổng router hay cài công cụ tunnel.
+
+Trình duyệt mới cần được cho phép trên máy tính trong **30 giây kể từ lúc gửi yêu cầu**. Hết hạn, yêu cầu mất hiệu lực và ứng dụng tự tạo QR mới khi nhận tệp vẫn bật. Tải lại hoặc thử lại không kéo dài thời gian xác nhận. Lần gửi đã được cho phép có thời gian chờ truyền riêng.
+
+Để ghi nhớ trình duyệt, chọn **Tin cậy trình duyệt này cho những lần gửi sau** khi cho phép lần đầu. Những yêu cầu sau từ trình duyệt đó có thể được nhận tự động khi nhận tệp đang bật; mỗi lần gửi vẫn cần QR mới và danh sách tệp cố định. Thu hồi trong **Cài đặt → Thiết bị tin cậy → Xóa quyền tin cậy**. Đổi trình duyệt hoặc xóa dữ liệu trình duyệt cần xác nhận lại. Chọn địa chỉ mạng cụ thể sẽ dùng HTTP nội bộ và không hỗ trợ ghi nhớ quyền tin cậy.
+
+Tệp gửi qua Internet đi qua máy chủ trung chuyển. **Đơn vị vận hành máy chủ có thể thấy nội dung tệp và thông tin xác thực.** HTTPS bảo vệ từng chặng kết nối; chưa có mã hóa đầu cuối chống lại máy chủ. HTTP nội bộ vẫn chưa mã hóa. Xem [thông tin bảo mật](SECURITY.vi.md) và [triển khai máy chủ](docs/RELAY_DEPLOYMENT.md). HTTPS công khai, cài đặt và truyền tệp giữa điện thoại/máy tính khác mạng vẫn cần kiểm tra trước khi phát hành.
+
 ## Tải và cài đặt
 
 Mở [QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0), chọn bộ cài phù hợp với máy tính:
@@ -52,7 +66,7 @@ QRDrop kiểm tra dữ liệu trước khi lưu hoàn tất và không ghi đè 
 
 ## Quyền riêng tư
 
-Tệp đi trực tiếp từ điện thoại đến máy tính, không qua máy chủ đám mây. Máy tính phải cho phép trước khi nhận dữ liệu.
+Trong bản 1.0.0 dùng mạng nội bộ đã phát hành, tệp đi trực tiếp từ điện thoại đến máy tính, không qua máy chủ đám mây. Máy tính phải cho phép trước khi nhận dữ liệu. Đường truyền Internet và quyền tin cậy tùy chọn của 1.1.0 được mô tả phía trên.
 
 **Kết nối HTTP chưa mã hóa. Chỉ dùng trên mạng bạn tin cậy.** Mã QR và quyền gửi không thay thế mã hóa mạng. Xem [thông tin bảo mật](SECURITY.vi.md) để biết thêm.
 
