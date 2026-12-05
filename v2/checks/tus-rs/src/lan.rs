@@ -1,10 +1,11 @@
 //! Explicitly enabled LAN listener and desktop-controlled pairing.
 
 use std::{
+    collections::HashSet,
     io,
     net::{Ipv4Addr, SocketAddr},
     num::NonZeroUsize,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -14,7 +15,7 @@ use std::{
 
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path as RoutePath, Request, State},
     http::{HeaderValue, StatusCode, header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN}},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -22,7 +23,7 @@ use axum::{
 };
 use qrdrop_core::{APPROVAL_TIMEOUT, FileOffer, Manifest, ManifestLimits};
 use serde::{Deserialize, Serialize};
-use tokio::{net::TcpListener, sync::{Mutex, Semaphore, oneshot}, task::JoinHandle};
+use tokio::{net::TcpListener, sync::{Mutex, Semaphore, oneshot, watch}, task::JoinHandle};
 use tus_axum::{RouterOptions, TusState, create_router_with_download};
 use tus_protocol::{
     Config, NoopHookExecutor, ProtocolHandle, locking::file::FileLocker,
@@ -49,10 +50,18 @@ struct LanState {
     started: Instant,
     loopback: bool,
     closing: AtomicBool,
+    cancellation: watch::Sender<bool>,
     requests: Semaphore,
     receiver: Arc<Receiver>,
     pairing: Mutex<Pairing>,
+    output: Option<Output>,
+    uploads: Router,
     _staging: tempfile::TempDir,
+}
+
+struct Output {
+    directory: PathBuf,
+    saved: Mutex<HashSet<usize>>,
 }
 
 enum Pairing {
@@ -102,15 +111,16 @@ pub struct PendingManifest {
 
 impl LanReceiver {
     pub async fn enable(ip: Ipv4Addr, staging_root: &Path) -> io::Result<Self> {
-        Self::bind(ip, staging_root, false, None).await
+        Self::bind(ip, staging_root, false, None, None).await
     }
 
     pub async fn enable_with_web(
         ip: Ipv4Addr,
         staging_root: &Path,
         web: WebAssets,
+        destination: &Path,
     ) -> io::Result<Self> {
-        Self::bind(ip, staging_root, false, Some(web)).await
+        Self::bind(ip, staging_root, false, Some(web), Some(destination)).await
     }
 
     async fn bind(
@@ -118,11 +128,19 @@ impl LanReceiver {
         staging_root: &Path,
         loopback: bool,
         web: Option<WebAssets>,
+        destination: Option<&Path>,
     ) -> io::Result<Self> {
         if !(ip.is_private() || loopback && ip.is_loopback()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "select a private LAN address"));
         }
 
+        let output = destination.map(|directory| -> io::Result<_> {
+            let directory = directory.canonicalize()?;
+            if !directory.is_dir() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "destination is not a directory"));
+            }
+            Ok(Output { directory, saved: Mutex::default() })
+        }).transpose()?;
         let listener = TcpListener::bind((ip, 0)).await?;
         let address = listener.local_addr()?;
         let staging = tempfile::tempdir_in(staging_root)?;
@@ -146,14 +164,18 @@ impl LanReceiver {
             started: Instant::now(),
             loopback,
             closing: AtomicBool::new(false),
+            cancellation: watch::channel(false).0,
             requests: Semaphore::new(24),
             receiver,
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
+            output,
+            uploads: uploads.clone(),
             _staging: staging,
         });
         let mut app = Router::new()
             .route("/api/join", post(join))
             .route("/api/status", get(status))
+            .route("/api/finish/{file}", post(finish))
             .layer(DefaultBodyLimit::max(1024 * 1024))
             .with_state(state.clone())
             .merge(state.receiver.protect(uploads.clone()));
@@ -228,6 +250,7 @@ impl LanReceiver {
 
     fn signal_stop(&mut self) {
         self.state.closing.store(true, Ordering::Release);
+        self.state.cancellation.send_replace(true);
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(());
         }
@@ -276,9 +299,21 @@ async fn lan_only(
     let Ok(_slot) = state.requests.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
-    let mut response = match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
-        Ok(response) => response,
-        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    let long_save = request.uri().path().starts_with("/api/finish/");
+    let mut cancellation = state.cancellation.subscribe();
+    let handled = async {
+        if long_save {
+            return next.run(request).await;
+        }
+        match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+            Ok(response) => response,
+            Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+        }
+    };
+    let mut response = tokio::select! {
+        biased;
+        _ = cancellation.wait_for(|closed| *closed) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        response = handled => response,
     };
     response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
@@ -299,6 +334,9 @@ async fn join(
     let now = Instant::now();
     if now.duration_since(state.started) >= JOIN_TTL || !bool::from(secret.ct_eq(&presented)) {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if state.output.is_some() && files.iter().any(|file| file.path.contains('/')) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
     }
     let manifest = Manifest::validate(
         files.iter().map(|file| FileOffer {
@@ -349,6 +387,49 @@ async fn status(
     }
 }
 
+async fn finish(
+    State(state): State<Arc<LanState>>,
+    RoutePath(file): RoutePath<usize>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(output) = &state.output else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if !state.receiver.authorized(headers.get(AUTHORIZATION)).await {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(name) = state.receiver.approved_path(REQUEST_ID, file).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    // A desktop-selected directory is used with a validated leaf name. Folder
+    // uploads will need capability-based resolution for nested components.
+    if name.contains('/') {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
+    let mut saved = output.saved.lock().await;
+    if saved.contains(&file) {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+
+    match state.receiver.finish_file(REQUEST_ID, file, &state.uploads, &output.directory.join(name)).await {
+        Ok(()) => {
+            saved.insert(file);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(error) => {
+            let status = match error.kind() {
+                io::ErrorKind::AlreadyExists => StatusCode::CONFLICT,
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => StatusCode::UNPROCESSABLE_ENTITY,
+                io::ErrorKind::WouldBlock => StatusCode::TOO_MANY_REQUESTS,
+                io::ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
+                _ => StatusCode::INTERNAL_SERVER_ERROR,
+            };
+            status.into_response()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,6 +473,7 @@ mod tests {
             root.path(),
             true,
             Some(WebAssets { module: b"export default function() {}", wasm: b"test asset" }),
+            Some(root.path()),
         ).await.unwrap();
         let address = server.address();
         let page = http(address, "GET", "/", &[], b"").await;
@@ -456,7 +538,11 @@ mod tests {
         ).await;
         assert!(uploaded.starts_with("HTTP/1.1 204"));
         let destination = root.path().join("original.dng");
-        server.finish_file(0, &destination).await.unwrap();
+        let finish_headers = [("Authorization", upload_auth.as_str())];
+        let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
+        assert!(saved.starts_with("HTTP/1.1 204"));
+        let retry = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
+        assert!(retry.starts_with("HTTP/1.1 204"));
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         server.disable().await.unwrap();
         assert!(TcpStream::connect(address).await.is_err());
