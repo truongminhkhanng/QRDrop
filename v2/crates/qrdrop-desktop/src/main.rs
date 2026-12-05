@@ -50,6 +50,7 @@ struct Desktop {
     peer_files: Vec<String>,
     devices: Vec<SocketAddr>,
     downloading: bool,
+    download_paused: bool,
     sharing: bool,
     busy: bool,
     message: Option<&'static str>,
@@ -88,6 +89,7 @@ impl Desktop {
             peer_files: Vec::new(),
             devices: Vec::new(),
             downloading: false,
+            download_paused: false,
             sharing: false,
             busy: false,
             message: None,
@@ -171,6 +173,7 @@ impl Desktop {
                 Event::Peer(files) => self.peer_files = files,
                 Event::PeerDone(message) => {
                     self.downloading = false;
+                    self.download_paused = false;
                     self.busy = false;
                     self.message = Some(message);
                 }
@@ -349,6 +352,14 @@ impl eframe::App for Desktop {
                     }
                     if self.downloading && ui.button("Hủy tải tệp").clicked() {
                         self.request(Command::CancelPeer);
+                    }
+                    if self.downloading {
+                        let label = if self.download_paused { "Tiếp tục tải" } else { "Tạm dừng tải" };
+                        if ui.button(label).clicked()
+                            && self.commands.send(Command::PausePeer(!self.download_paused)).is_ok()
+                        {
+                            self.download_paused = !self.download_paused;
+                        }
                     }
                 });
                 ui.separator();

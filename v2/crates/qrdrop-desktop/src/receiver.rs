@@ -29,6 +29,7 @@ pub enum Command {
     StorePeer(Arc<PeerShare>),
     ApproveNearby(NearbyAccess),
     SavePeer { file: usize, folder: PathBuf },
+    PausePeer(bool),
     CancelPeer,
     Disable,
     Shutdown,
@@ -85,6 +86,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         let mut discovery: Option<Discovery> = None;
         let mut nearby_open: Option<tokio::task::JoinHandle<()>> = None;
         let mut pull: Option<tokio::task::JoinHandle<()>> = None;
+        let mut pull_control = None;
         let mut sharing: Option<tokio::task::JoinHandle<()>> = None;
         let mut timer = tokio::time::interval(Duration::from_millis(350));
         loop {
@@ -236,8 +238,10 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 }
                                 let events = events.clone();
                                 let context = context.clone();
+                                let (control, paused) = tokio::sync::watch::channel(false);
+                                pull_control = Some(control);
                                 pull = Some(tokio::spawn(async move {
-                                    let message = match share.save(file, &folder).await {
+                                    let message = match share.save_with_pause(file, &folder, paused).await {
                                         Ok(()) => {
                                             if let Some(file) = share.files().get(file) {
                                                 record_saved(&events, vec![SavedFile { path: file.path.clone(), bytes: file.bytes }]);
@@ -258,11 +262,18 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 None
                             }
                         }
+                        Some(Command::PausePeer(paused)) => {
+                            if let Some(control) = &pull_control {
+                                let _ = control.send(paused);
+                            }
+                            continue;
+                        }
                         Some(Command::CancelPeer) => {
                             if let Some(task) = pull.take() {
                                 task.abort();
                                 let _ = task.await;
                             }
+                            pull_control = None;
                             let _ = events.send(Event::PeerDone("Đã hủy tải tệp."));
                             None
                         }

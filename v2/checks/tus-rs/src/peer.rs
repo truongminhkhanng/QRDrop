@@ -8,6 +8,7 @@ use futures_util::{StreamExt, TryStreamExt, stream};
 use qrdrop_core::{ChunkLayout, FileOffer, MIB, Manifest, ManifestLimits};
 use reqwest::{Client, Response, StatusCode, Url, header};
 use serde::Deserialize;
+use tokio::sync::watch;
 
 use crate::publish::{Destination, publish_at};
 
@@ -114,6 +115,16 @@ impl PeerShare {
 
     /// Receive a file into a desktop-selected directory.
     pub async fn save(&self, index: usize, directory: &Path) -> io::Result<()> {
+        let (_control, paused) = watch::channel(false);
+        self.save_with_pause(index, directory, paused).await
+    }
+
+    pub async fn save_with_pause(
+        &self,
+        index: usize,
+        directory: &Path,
+        paused: watch::Receiver<bool>,
+    ) -> io::Result<()> {
         let file = self.files().get(index).ok_or_else(|| bad("invalid file index"))?;
         let directory = Dir::open_ambient_dir(directory.canonicalize()?, ambient_authority())?;
         let destination = Destination::relative(&directory, Path::new(&file.path))?;
@@ -126,8 +137,9 @@ impl PeerShare {
             .map(|index| {
                 let client = self.client.clone();
                 let url = url.clone();
+                let paused = paused.clone();
                 async move {
-                    fetch_range(&client, url, layout.range(index).unwrap(), file.bytes).await
+                    fetch_range(&client, url, layout.range(index).unwrap(), file.bytes, paused).await
                 }
             })
             .buffered(PARALLEL_RANGES)
@@ -136,7 +148,13 @@ impl PeerShare {
     }
 }
 
-async fn fetch_range(client: &Client, url: Url, chunk: std::ops::Range<u64>, size: u64) -> io::Result<Vec<u8>> {
+async fn fetch_range(
+    client: &Client,
+    url: Url,
+    chunk: std::ops::Range<u64>,
+    size: u64,
+    mut paused: watch::Receiver<bool>,
+) -> io::Result<Vec<u8>> {
     let range = format!("bytes={}-{}", chunk.start, chunk.end - 1);
     let expected = format!("bytes {}-{}/{size}", chunk.start, chunk.end - 1);
     let length = chunk.end - chunk.start;
@@ -144,6 +162,8 @@ async fn fetch_range(client: &Client, url: Url, chunk: std::ops::Range<u64>, siz
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+        paused.wait_for(|paused| !*paused).await
+            .map_err(|_| io::Error::new(io::ErrorKind::Interrupted, "download cancelled"))?;
         let Ok(response) = client.get(url.clone()).header(header::RANGE, &range).send().await else {
             continue;
         };

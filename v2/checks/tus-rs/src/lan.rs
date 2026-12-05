@@ -796,7 +796,12 @@ mod tests {
         let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None, false).await.unwrap();
         let url = server.prepare_share(vec![folder]).await.unwrap();
         let peer = crate::PeerShare::connect_inner(&url, true).await.unwrap();
-        peer.save(0, received.path()).await.unwrap();
+        let (control, paused) = tokio::sync::watch::channel(true);
+        let mut downloading = std::pin::pin!(peer.save_with_pause(0, received.path(), paused));
+        assert!(tokio::time::timeout(Duration::from_millis(100), &mut downloading).await.is_err());
+        assert!(!received.path().join("Album/peer.dng").exists());
+        control.send(false).unwrap();
+        tokio::time::timeout(Duration::from_secs(10), downloading).await.unwrap().unwrap();
         assert_eq!(std::fs::read(received.path().join("Album/peer.dng")).unwrap(), bytes);
         server.disable().await.unwrap();
     }
