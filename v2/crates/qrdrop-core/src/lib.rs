@@ -4,10 +4,12 @@ use std::{num::NonZeroU32, ops::Range};
 mod approval;
 mod manifest;
 mod schedule;
+mod window;
 
 pub use approval::{APPROVAL_TIMEOUT, Approval, ApprovalError};
 pub use manifest::{FileOffer, Manifest, ManifestError, ManifestLimits};
 pub use schedule::{ChunkSchedule, VerifiedRange};
+pub use window::TransferWindow;
 
 pub const MIB: u32 = 1024 * 1024;
 pub const BENCHMARK_CHUNK_SIZES: [u32; 5] = [2 * MIB, 4 * MIB, 8 * MIB, 16 * MIB, 32 * MIB];

@@ -118,6 +118,7 @@ struct Offer {
 struct Joined {
     ticket: String,
     chunk_bytes: u32,
+    parallel_chunks: usize,
 }
 
 #[derive(Serialize)]
@@ -511,7 +512,7 @@ async fn join(
         return StatusCode::CONFLICT.into_response();
     }
     *pairing = Pairing::Pending { ticket, expires: now + APPROVAL_TIMEOUT, files };
-    (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: state.receiver.chunk_bytes.get() })).into_response()
+    (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: state.receiver.chunk_bytes.get(), parallel_chunks: state.receiver.parallel_chunks })).into_response()
 }
 
 async fn status(

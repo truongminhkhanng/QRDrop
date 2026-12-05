@@ -63,6 +63,7 @@ struct Uploads {
 pub struct Receiver {
     state: RwLock<Session>,
     requests: Semaphore,
+    parallel_chunks: usize,
     chunk_bytes: NonZeroU32,
     uploads: Mutex<Uploads>,
 }
@@ -85,9 +86,11 @@ impl Receiver {
     }
 
     pub fn with_profile(profile: TransferProfile) -> Self {
+        let parallel_chunks = profile.concurrency.get().min(16);
         Self {
             state: RwLock::default(),
-            requests: Semaphore::new(profile.concurrency.get().min(16)),
+            requests: Semaphore::new(parallel_chunks),
+            parallel_chunks,
             chunk_bytes: profile.chunk_bytes,
             uploads: Mutex::default(),
         }

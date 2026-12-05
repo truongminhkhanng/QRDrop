@@ -1,10 +1,10 @@
 use std::{cell::{Cell, RefCell}, num::NonZeroU32, ops::Range, rc::Rc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use gloo_net::http::{Request, Response};
 use gloo_timers::future::TimeoutFuture;
-use qrdrop_core::{BENCHMARK_CHUNK_SIZES, ChunkLayout, MIB};
+use qrdrop_core::{BENCHMARK_CHUNK_SIZES, ChunkLayout, MIB, TransferWindow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
@@ -12,7 +12,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Blob, Element, File, HtmlButtonElement, HtmlInputElement};
 
 const PROTOCOL: &str = "1.0.0";
-const CONCURRENCY: usize = 4;
+const PAYLOAD_BUDGET: usize = 16 * MIB as usize;
 const RETRY_DELAYS_MS: [u32; 4] = [0, 400, 1_000, 2_500];
 
 #[derive(Serialize)]
@@ -26,12 +26,16 @@ struct Offer {
 struct Joined {
     ticket: String,
     chunk_bytes: u32,
+    #[serde(default = "legacy_parallel_limit")]
+    parallel_chunks: usize,
 }
 
 #[derive(Deserialize)]
 struct Approved {
     grant: String,
 }
+
+fn legacy_parallel_limit() -> usize { 4 }
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -327,32 +331,38 @@ async fn send(files: Vec<File>, join: &str, status: &Element, control: &Transfer
     let paused_before = control.paused_ms.get();
     let grant = format!("Bearer {}", approved.grant);
     let chunk = NonZeroU32::new(joined.chunk_bytes).unwrap();
-    let tasks = offers.iter().enumerate().flat_map(|(file, offer)| {
+    let mut tasks = offers.iter().enumerate().flat_map(|(file, offer)| {
         let layout = ChunkLayout::new(offer.bytes, chunk);
         (0..layout.count()).map(move |index| (file, index, layout.range(index).unwrap()))
     });
     let total: u64 = offers.iter().map(|offer| offer.bytes).sum();
-    let sent = Cell::new(0);
-    stream::iter(tasks)
-        .map(|(file, index, range)| upload_part(&files[file], file, index, range, &grant, control))
-        .buffer_unordered(CONCURRENCY)
-        .try_for_each(|bytes| {
-            sent.set(sent.get() + bytes);
-            if control.paused_since.get().is_none() && !control.cancelled.get() {
-                let elapsed = ((js_sys::Date::now() - started - (control.paused_ms.get() - paused_before)) / 1000.0).max(0.1);
-                let rate = sent.get() as f64 / elapsed;
-                let seconds = ((total - sent.get()) as f64 / rate).ceil() as u64;
-                let speed = format!("{:.1}", rate / f64::from(MIB)).replace('.', ",");
-                status.set_text_content(Some(&format!(
-                    "Đã gửi {}% · {speed} MiB/s · còn khoảng {} phút {} giây",
-                    if total == 0 { 100 } else { (sent.get() * 100) / total },
-                    seconds / 60,
-                    seconds % 60,
-                )));
-            }
-            async { Ok(()) }
-        })
-        .await?;
+    let window = Cell::new(TransferWindow::new(chunk, joined.parallel_chunks, PAYLOAD_BUDGET));
+    let mut sent = 0_u64;
+    let mut pending = FuturesUnordered::new();
+    loop {
+        control.ready().await?;
+        while pending.len() < window.get().limit() {
+            let Some((file, index, range)) = tasks.next() else { break };
+            pending.push(upload_part(&files[file], file, index, range, &grant, control, &window));
+        }
+        let Some(completed) = pending.next().await else { break };
+        sent += completed?;
+        let mut tuning = window.get();
+        tuning.verified();
+        window.set(tuning);
+        if control.paused_since.get().is_none() && !control.cancelled.get() {
+            let elapsed = ((js_sys::Date::now() - started - (control.paused_ms.get() - paused_before)) / 1000.0).max(0.1);
+            let rate = sent as f64 / elapsed;
+            let seconds = ((total - sent) as f64 / rate).ceil() as u64;
+            let speed = format!("{:.1}", rate / f64::from(MIB)).replace('.', ",");
+            status.set_text_content(Some(&format!(
+                "Đã gửi {}% · {speed} MiB/s · còn khoảng {} phút {} giây",
+                if total == 0 { 100 } else { (sent * 100) / total },
+                seconds / 60,
+                seconds % 60,
+            )));
+        }
+    }
 
     control.ready().await?;
     status.set_text_content(Some("Máy tính đang kiểm tra và lưu tệp…"));
@@ -424,7 +434,7 @@ async fn wait_for_approval(ticket: &str, control: &TransferState) -> Result<Appr
     Err("Đã hết thời gian xác nhận. Hãy quét mã QR mới.".into())
 }
 
-async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str, control: &TransferState) -> Result<u64> {
+async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str, control: &TransferState, window: &Cell<TransferWindow>) -> Result<u64> {
     let size = range.end - range.start;
     let mut last_error = String::new();
     for delay in RETRY_DELAYS_MS {
@@ -434,7 +444,12 @@ async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u6
         control.ready().await?;
         match attempt_part(file, file_index, index, range.clone(), grant).await {
             Ok(()) => return Ok(size),
-            Err(error) => last_error = error,
+            Err(error) => {
+                let mut tuning = window.get();
+                tuning.retry();
+                window.set(tuning);
+                last_error = error;
+            }
         }
     }
     Err(last_error)
