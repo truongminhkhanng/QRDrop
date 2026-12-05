@@ -93,6 +93,21 @@ impl Receiver {
         Ok(secret_text(&secret))
     }
 
+    async fn authorized(&self, header: Option<&HeaderValue>) -> bool {
+        let Some(presented) = header.and_then(decode_bearer) else {
+            return false;
+        };
+        let session = self.state.read().await;
+        session.grant.as_ref().is_some_and(|(secret, request)| {
+            bool::from(secret.ct_eq(&presented)) && session.approval.approved(*request).is_some()
+        })
+    }
+
+    async fn approved_path(&self, request: u64, file: usize) -> Option<String> {
+        let session = self.state.read().await;
+        Some(session.approval.approved(request)?.files().get(file)?.path.clone())
+    }
+
     /// Complete one approved file by reading its registered Tus resources in
     /// manifest order. This is a receiver-internal operation.
     ///
