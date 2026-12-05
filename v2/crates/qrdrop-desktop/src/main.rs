@@ -1,15 +1,21 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod receiver;
+mod settings;
 
 use std::{net::Ipv4Addr, path::PathBuf, thread::JoinHandle};
 
 use eframe::egui::{self, ColorImage, TextureHandle};
 use qrcode::{QrCode, types::Color};
 use receiver::{Command, Event, Snapshot};
+use settings::Settings;
 use tokio::sync::mpsc;
 
 fn main() -> eframe::Result {
+    if std::env::args_os().nth(1).is_some_and(|argument| argument == "--version") {
+        println!("QRDrop {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([560.0, 620.0])
@@ -27,6 +33,8 @@ struct Desktop {
     addresses: Vec<Ipv4Addr>,
     address: Option<Ipv4Addr>,
     folder: Option<PathBuf>,
+    settings: Settings,
+    default_folder: Option<PathBuf>,
     snapshot: Snapshot,
     qr: Option<TextureHandle>,
     qr_url: Option<String>,
@@ -47,6 +55,8 @@ impl Desktop {
     fn new(context: &egui::Context) -> Self {
         context.set_pixels_per_point(1.12);
         let addresses = lan_addresses();
+        let settings = Settings::open();
+        let default_folder = settings.default_folder();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = std::sync::mpsc::channel();
         let context = context.clone();
@@ -54,7 +64,9 @@ impl Desktop {
         Self {
             address: addresses.first().copied(),
             addresses,
-            folder: None,
+            folder: default_folder.clone(),
+            settings,
+            default_folder,
             snapshot: Snapshot::default(),
             qr: None,
             qr_url: None,
@@ -89,6 +101,9 @@ impl Desktop {
                         self.qr_url.clone_from(&snapshot.qr_url);
                     }
                     if !snapshot.enabled {
+                        if self.snapshot.enabled {
+                            self.folder.clone_from(&self.default_folder);
+                        }
                         self.share_qr = None;
                         self.share_url = None;
                         self.sharing = false;
@@ -143,16 +158,38 @@ impl eframe::App for Desktop {
                     }
                 });
             });
+            let can_choose = !self.snapshot.enabled && !self.busy;
+            ui.label("Thư mục nhận mặc định");
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.snapshot.enabled && !self.busy, egui::Button::new("Chọn thư mục nhận")).clicked() {
-                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                        self.folder = Some(folder);
+                if ui.add_enabled(can_choose, egui::Button::new("Đổi thư mục mặc định")).clicked() {
+                    if let Some(folder) = choose_folder(self.default_folder.as_deref()) {
+                        match self.settings.save_default_folder(&folder) {
+                            Ok(folder) => {
+                                self.default_folder = Some(folder.clone());
+                                self.folder = Some(folder);
+                                self.message = Some("Đã lưu thư mục nhận mặc định.");
+                            }
+                            Err(_) => {
+                                self.message = Some("Chưa lưu được thư mục mặc định. Kiểm tra quyền truy cập và thử lại.");
+                            }
+                        }
                     }
                 }
-                if let Some(folder) = &self.folder {
-                    ui.add(egui::Label::new(folder.display().to_string()).truncate());
-                }
+                folder_label(ui, self.default_folder.as_deref());
             });
+            ui.label("Thư mục nhận phiên này");
+            ui.horizontal(|ui| {
+                if ui.add_enabled(can_choose, egui::Button::new("Chọn thư mục cho phiên này")).clicked() {
+                    if let Some(folder) = choose_folder(self.folder.as_deref()) {
+                        self.folder = Some(folder);
+                        self.message = None;
+                    }
+                }
+                folder_label(ui, self.folder.as_deref());
+            });
+            if self.folder.as_ref().is_some_and(|path| !path.is_dir()) {
+                ui.label("Thư mục nhận không còn khả dụng. Hãy chọn thư mục khác.");
+            }
             if let Some(message) = self.message {
                 ui.label(message);
             }
@@ -181,7 +218,7 @@ impl eframe::App for Desktop {
 
             if !self.snapshot.enabled {
                 ui.label("Bật nhận tệp để tạo mã QR.");
-                let ready = self.address.is_some() && self.folder.is_some() && !self.busy;
+                let ready = self.address.is_some() && self.folder.as_ref().is_some_and(|path| path.is_dir()) && !self.busy;
                 if ui.add_enabled(ready, egui::Button::new("Bật nhận tệp")).clicked() {
                     if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
                         self.request(Command::Enable { address, folder });
@@ -245,6 +282,22 @@ impl Drop for Desktop {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+fn choose_folder(current: Option<&std::path::Path>) -> Option<PathBuf> {
+    let mut picker = rfd::FileDialog::new();
+    if let Some(folder) = current.filter(|path| path.is_dir()) {
+        picker = picker.set_directory(folder);
+    }
+    picker.pick_folder()
+}
+
+fn folder_label(ui: &mut egui::Ui, folder: Option<&std::path::Path>) {
+    if let Some(folder) = folder {
+        ui.add(egui::Label::new(folder.display().to_string()).truncate());
+    } else {
+        ui.label("Chưa chọn thư mục");
     }
 }
 
