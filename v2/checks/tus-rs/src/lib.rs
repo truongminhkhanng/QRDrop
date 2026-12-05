@@ -1,24 +1,33 @@
 //! Receiver-side admission for a single QRDrop upload session.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashMap, num::NonZeroU32, sync::Arc, time::Duration};
 
 use axum::{
     Router,
+    body::Body,
     extract::{Request, State},
-    http::{StatusCode, header::AUTHORIZATION},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header::{AUTHORIZATION, LOCATION}},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use qrdrop_core::{Approval, ApprovalError, Manifest};
+use qrdrop_core::{Approval, ApprovalError, ChunkLayout, MIB, Manifest};
 use subtle::ConstantTimeEq;
-use tokio::sync::{RwLock, Semaphore};
+use tokio::sync::{Mutex, RwLock, Semaphore};
 
 const GRANT_BYTES: usize = 32;
+const CHUNK_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
+
+#[derive(Default)]
+struct Uploads {
+    by_chunk: HashMap<(usize, u64), HeaderValue>,
+    by_path: HashMap<String, u64>,
+}
 
 pub struct Receiver {
     state: RwLock<Session>,
     requests: Semaphore,
+    uploads: Mutex<Uploads>,
 }
 
 #[derive(Default)]
@@ -38,6 +47,7 @@ impl Receiver {
         Self {
             state: RwLock::default(),
             requests: Semaphore::new(concurrency.get().min(16)),
+            uploads: Mutex::default(),
         }
     }
 
@@ -81,6 +91,7 @@ impl Receiver {
         let mut state = self.state.write().await;
         state.approval.revoke();
         state.grant = None;
+        *self.uploads.lock().await = Uploads::default();
     }
 }
 
@@ -109,11 +120,128 @@ async fn admit(
     let Some((secret, request_id)) = &session.grant else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    if !bool::from(secret.ct_eq(&presented)) || session.approval.approved(*request_id).is_none() {
+    if !bool::from(secret.ct_eq(&presented)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    let Some(manifest) = session.approval.approved(*request_id) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
 
-    let result = next.run(request).await;
+    // Keep the session read lock through the operation so revocation drains
+    // admitted writes before the owner can remove the staging directory.
+    let response = match *request.method() {
+        Method::POST => create_chunk(&receiver, manifest, request, next).await,
+        Method::HEAD | Method::PATCH => access_chunk(&receiver, request, next).await,
+        _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+    };
     drop(session);
-    result
+    response
+}
+
+fn numeric_header<T: std::str::FromStr>(headers: &HeaderMap, name: &'static str) -> Option<T> {
+    let mut values = headers.get_all(name).iter();
+    let value = values.next()?.to_str().ok()?.parse().ok()?;
+    values.next().is_none().then_some(value)
+}
+
+async fn create_chunk(
+    receiver: &Receiver,
+    manifest: &Manifest,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if request.uri().path() != "/files" || request.uri().query().is_some() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+
+    let headers = request.headers();
+    let (Some(file), Some(chunk)) = (
+        numeric_header::<usize>(headers, "qrdrop-file"),
+        numeric_header::<u64>(headers, "qrdrop-chunk"),
+    ) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let Some(range) = manifest
+        .files()
+        .get(file)
+        .and_then(|file| ChunkLayout::new(file.bytes, CHUNK_BYTES).range(chunk))
+    else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let size = range.end - range.start;
+    if numeric_header::<u64>(headers, "upload-length") != Some(size)
+        || ["upload-concat", "upload-defer-length", "upload-metadata", "upload-checksum"]
+            .iter()
+            .any(|header| headers.contains_key(*header))
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+
+    // This control request never forwards a body. Serialize only creation so
+    // retries return the same Location, while PATCH operations run in parallel.
+    *request.body_mut() = Body::empty();
+    let mut uploads = receiver.uploads.lock().await;
+    if let Some(location) = uploads.by_chunk.get(&(file, chunk)) {
+        return (
+            StatusCode::CREATED,
+            [(LOCATION, location.clone()), (axum::http::HeaderName::from_static("tus-resumable"), HeaderValue::from_static("1.0.0"))],
+        )
+            .into_response();
+    }
+
+    let response = next.run(request).await;
+    if response.status() != StatusCode::CREATED {
+        return response;
+    }
+    let Some(location) = response.headers().get(LOCATION) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let Some(uri) = location.to_str().ok().and_then(|value| value.parse::<Uri>().ok()) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let path = uri.path();
+    if !path
+        .strip_prefix("/files/")
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let Ok(relative_location) = HeaderValue::from_str(path) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    uploads.by_path.insert(path.to_owned(), size);
+    uploads.by_chunk.insert((file, chunk), relative_location.clone());
+    let mut response = response;
+    response.headers_mut().insert(LOCATION, relative_location);
+    response
+}
+
+async fn access_chunk(receiver: &Receiver, request: Request, next: Next) -> Response {
+    if request.uri().query().is_some() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let size = {
+        let uploads = receiver.uploads.lock().await;
+        uploads.by_path.get(request.uri().path()).copied()
+    };
+    let Some(size) = size else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if request.method() == Method::PATCH {
+        let headers = request.headers();
+        let sha256 = headers
+            .get("upload-checksum")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("sha256 "));
+        if !sha256.is_some_and(|value| value.len() == 44)
+            || !numeric_header::<u64>(headers, "upload-offset").is_some_and(|offset| offset < size)
+            || headers.contains_key("upload-length")
+            || headers.contains_key("upload-defer-length")
+            || headers.contains_key("upload-concat")
+        {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+    }
+    next.run(request).await
 }
