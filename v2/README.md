@@ -4,7 +4,7 @@
 
 QRDrop V2 lets a phone send files to a computer through its browser on the local network. The computer must enable receiving and approve the file list before an upload can start. QRDrop checks file integrity before saving. Existing files are preserved.
 
-**Development status.** The native desktop receiver and Rust WebAssembly sender are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
+**Development status.** The native desktop app and Rust WebAssembly page are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
 
 ## Local network and file quality
 
@@ -33,6 +33,8 @@ cargo build --locked --release --manifest-path v2/crates/qrdrop-desktop/Cargo.to
 
 Open the development binary, choose a LAN address and a receiving folder, then select **Bật nhận tệp** (Enable receiving). Scan the QR code and select the files to send. Review the file list on the computer and select **Cho phép** (Allow).
 
+To send files from the computer, select **Chọn tệp để gửi** (Choose files to send), then scan the new QR code and choose a file to download. Keep QRDrop open on the computer until the download completes.
+
 The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
 
 ## Tiếng Việt
@@ -44,6 +46,10 @@ QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt tr
 ### Mạng nội bộ và chất lượng tệp
 
 Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, nên dữ liệu truyền qua mạng chưa được mã hóa. QRDrop giữ nguyên dữ liệu do trình chọn tệp cung cấp. Ảnh hoặc video chọn từ thư viện điện thoại có thể khác bản gốc trong thư viện.
+
+### Gửi tệp từ máy tính
+
+Trong cửa sổ QRDrop đang bật nhận, chọn **Chọn tệp để gửi**. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong.
 
 ### Kiểm thử bản phát triển
 
