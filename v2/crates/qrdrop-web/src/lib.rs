@@ -47,6 +47,22 @@ pub fn start() -> std::result::Result<(), JsValue> {
         .get_element_by_id("status")
         .ok_or_else(|| JsValue::from_str("missing transfer status"))?;
     let hash = window.location().hash()?;
+    if let Some(share) = hash.strip_prefix("#share=").filter(|value| valid_secret(value)) {
+        if let Some(title) = document.get_element_by_id("title") {
+            title.set_text_content(Some("Tải tệp từ máy tính"));
+        }
+        let _ = input.set_attribute("hidden", "");
+        if let Some(label) = document.get_element_by_id("file-label") {
+            let _ = label.set_attribute("hidden", "");
+        }
+        let ticket = share.to_owned();
+        spawn_local(async move {
+            if let Err(error) = show_downloads(&ticket, &document, &status).await {
+                status.set_text_content(Some(&error));
+            }
+        });
+        return Ok(());
+    }
     let Some(join) = hash.strip_prefix("#join=").filter(|value| valid_secret(value)) else {
         input.set_disabled(true);
         status.set_text_content(Some("Quét mã QR trên máy tính để gửi tệp."));
@@ -81,6 +97,44 @@ pub fn start() -> std::result::Result<(), JsValue> {
     input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?;
     on_change.forget();
     Ok(())
+}
+
+#[derive(Deserialize)]
+struct Shared {
+    files: Vec<SharedFile>,
+}
+
+#[derive(Deserialize)]
+struct SharedFile {
+    name: String,
+    bytes: u64,
+}
+
+async fn show_downloads(ticket: &str, document: &web_sys::Document, status: &Element) -> Result<()> {
+    let shared: Shared = Request::get("/api/share")
+        .header("Authorization", &format!("Bearer {ticket}"))
+        .send().await.map_err(network)
+        .and_then(|response| expect(response, 200))?
+        .json().await.map_err(network)?;
+    let list = document.get_element_by_id("downloads").ok_or_else(render_error)?;
+    for (index, file) in shared.files.into_iter().enumerate() {
+        let row = document.create_element("li").map_err(|_| render_error())?;
+        let link = document.create_element("a").map_err(|_| render_error())?;
+        link.set_attribute("href", &format!("/api/download/{index}?ticket={ticket}")).map_err(|_| render_error())?;
+        link.set_attribute("download", "").map_err(|_| render_error())?;
+        link.set_text_content(Some(&file.name));
+        row.append_child(&link).map_err(|_| render_error())?;
+        let size = document.create_element("span").map_err(|_| render_error())?;
+        size.set_text_content(Some(&format!(" · {} byte", file.bytes)));
+        row.append_child(&size).map_err(|_| render_error())?;
+        list.append_child(&row).map_err(|_| render_error())?;
+    }
+    status.set_text_content(Some("Chọn tệp để tải xuống."));
+    Ok(())
+}
+
+fn render_error() -> String {
+    "Không mở được danh sách tệp. Hãy tải lại trang.".into()
 }
 
 fn valid_secret(value: &str) -> bool {
