@@ -203,9 +203,8 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fileloft-axum"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09093d27ed6128de2b268b7e3bda6a7c75bf775deee6ab9bdceec67f58755822"
+version = "0.3.1"
+source = "git+https://github.com/sound-systems/fileloft?rev=980a906a2648692a67064659896b25e8fe6894b8#980a906a2648692a67064659896b25e8fe6894b8"
 dependencies = [
  "axum",
  "bytes",
@@ -219,9 +218,8 @@ dependencies = [
 
 [[package]]
 name = "fileloft-core"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07e8fda175ef29d39ab2b257cdf73d0bd939ede136d3716f5af83668e0fe7ece"
+version = "0.3.1"
+source = "git+https://github.com/sound-systems/fileloft?rev=980a906a2648692a67064659896b25e8fe6894b8#980a906a2648692a67064659896b25e8fe6894b8"
 dependencies = [
  "base64",
  "bytes",
@@ -244,9 +242,8 @@ dependencies = [
 
 [[package]]
 name = "fileloft-store-fs"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb9462e0a34c779d5d359b36ea3b85a18f762df75cd1b883d18f1d4e0fe2c2ed"
+version = "0.3.1"
+source = "git+https://github.com/sound-systems/fileloft?rev=980a906a2648692a67064659896b25e8fe6894b8#980a906a2648692a67064659896b25e8fe6894b8"
 dependencies = [
  "bytes",
  "fileloft-core",
