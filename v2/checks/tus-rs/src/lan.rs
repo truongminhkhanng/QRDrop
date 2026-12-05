@@ -15,7 +15,7 @@ use std::{
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, Request, State},
-    http::{HeaderValue, StatusCode, header::{AUTHORIZATION, CACHE_CONTROL, HOST, ORIGIN}},
+    http::{HeaderValue, StatusCode, header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HOST, ORIGIN}},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -88,6 +88,13 @@ struct TransferGrant<'a> {
     grant: &'a str,
 }
 
+/// Build-generated WASM and its wasm-bindgen JavaScript module.
+#[derive(Clone, Copy)]
+pub struct WebAssets {
+    pub module: &'static [u8],
+    pub wasm: &'static [u8],
+}
+
 pub struct PendingManifest {
     pub files: Vec<(String, u64)>,
     pub time_left: Duration,
@@ -95,10 +102,23 @@ pub struct PendingManifest {
 
 impl LanReceiver {
     pub async fn enable(ip: Ipv4Addr, staging_root: &Path) -> io::Result<Self> {
-        Self::bind(ip, staging_root, false).await
+        Self::bind(ip, staging_root, false, None).await
     }
 
-    async fn bind(ip: Ipv4Addr, staging_root: &Path, loopback: bool) -> io::Result<Self> {
+    pub async fn enable_with_web(
+        ip: Ipv4Addr,
+        staging_root: &Path,
+        web: WebAssets,
+    ) -> io::Result<Self> {
+        Self::bind(ip, staging_root, false, Some(web)).await
+    }
+
+    async fn bind(
+        ip: Ipv4Addr,
+        staging_root: &Path,
+        loopback: bool,
+        web: Option<WebAssets>,
+    ) -> io::Result<Self> {
         if !(ip.is_private() || loopback && ip.is_loopback()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "select a private LAN address"));
         }
@@ -131,13 +151,16 @@ impl LanReceiver {
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
             _staging: staging,
         });
-        let app = Router::new()
+        let mut app = Router::new()
             .route("/api/join", post(join))
             .route("/api/status", get(status))
             .layer(DefaultBodyLimit::max(1024 * 1024))
             .with_state(state.clone())
-            .merge(state.receiver.protect(uploads.clone()))
-            .layer(middleware::from_fn_with_state(state.clone(), lan_only));
+            .merge(state.receiver.protect(uploads.clone()));
+        if let Some(web) = web {
+            app = app.merge(web_routes(web));
+        }
+        let app = app.layer(middleware::from_fn_with_state(state.clone(), lan_only));
         let (stop, stopping) = oneshot::channel();
         let task = tokio::spawn(async move {
             axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
@@ -215,6 +238,23 @@ impl Drop for LanReceiver {
     fn drop(&mut self) {
         self.signal_stop();
     }
+}
+
+fn web_routes(web: WebAssets) -> Router {
+    const INDEX: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/index.html");
+    const STYLE: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/style.css");
+    const START: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/start.js");
+    let html = [
+        (CONTENT_TYPE, "text/html; charset=utf-8"),
+        (axum::http::header::CONTENT_SECURITY_POLICY,
+         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"),
+    ];
+    Router::new()
+        .route("/", get(move || async move { (html, INDEX).into_response() }))
+        .route("/assets/style.css", get(|| async { ([(CONTENT_TYPE, "text/css")], STYLE) }))
+        .route("/assets/start.js", get(|| async { ([(CONTENT_TYPE, "text/javascript")], START) }))
+        .route("/assets/qrdrop_web.js", get(move || async move { ([(CONTENT_TYPE, "text/javascript")], web.module) }))
+        .route("/assets/qrdrop_web_bg.wasm", get(move || async move { ([(CONTENT_TYPE, "application/wasm")], web.wasm) }))
 }
 
 async fn lan_only(
@@ -347,8 +387,17 @@ mod tests {
     #[tokio::test]
     async fn receiver_pairs_transfers_and_disables_over_actual_tcp() {
         let root = tempfile::tempdir().unwrap();
-        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true).await.unwrap();
+        let server = LanReceiver::bind(
+            Ipv4Addr::LOCALHOST,
+            root.path(),
+            true,
+            Some(WebAssets { module: b"export default function() {}", wasm: b"test asset" }),
+        ).await.unwrap();
         let address = server.address();
+        let page = http(address, "GET", "/", &[], b"").await;
+        assert!(page.contains("Gửi tệp đến máy tính"));
+        let wasm = http(address, "GET", "/assets/qrdrop_web_bg.wasm", &[], b"").await;
+        assert!(wasm.contains("content-type: application/wasm"));
         let qr = server.qr_url().await.unwrap();
         let secret = qr.split_once("#join=").unwrap().1;
         let join_auth = format!("Bearer {secret}");
