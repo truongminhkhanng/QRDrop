@@ -1,0 +1,416 @@
+//! Explicitly enabled LAN listener and desktop-controlled pairing.
+
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    num::NonZeroUsize,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Json, Router,
+    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    http::{HeaderValue, StatusCode, header::{AUTHORIZATION, CACHE_CONTROL, HOST, ORIGIN}},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use qrdrop_core::{APPROVAL_TIMEOUT, FileOffer, Manifest, ManifestLimits};
+use serde::{Deserialize, Serialize};
+use tokio::{net::TcpListener, sync::{Mutex, Semaphore, oneshot}, task::JoinHandle};
+use tus_axum::{RouterOptions, TusState, create_router_with_download};
+use tus_protocol::{
+    Config, NoopHookExecutor, ProtocolHandle, locking::file::FileLocker,
+    state::file::FileStateStore, storage::file::FileStorage,
+};
+
+use crate::{CHUNK_BYTES, GRANT_BYTES, Receiver, decode_bearer, random_secret, secret_text};
+use subtle::ConstantTimeEq;
+
+const REQUEST_ID: u64 = 1;
+const JOIN_TTL: Duration = Duration::from_secs(120);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub struct LanReceiver {
+    state: Arc<LanState>,
+    uploads: Router,
+    stop: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<io::Result<()>>>,
+}
+
+struct LanState {
+    address: SocketAddr,
+    origin: String,
+    started: Instant,
+    loopback: bool,
+    closing: AtomicBool,
+    requests: Semaphore,
+    receiver: Arc<Receiver>,
+    pairing: Mutex<Pairing>,
+    _staging: tempfile::TempDir,
+}
+
+enum Pairing {
+    Open([u8; GRANT_BYTES]),
+    Pending {
+        ticket: [u8; GRANT_BYTES],
+        expires: Instant,
+        files: Vec<Offer>,
+    },
+    Approved {
+        ticket: [u8; GRANT_BYTES],
+        grant: String,
+    },
+    Closed,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Offer {
+    path: String,
+    bytes: u64,
+    sha256: [u8; 32],
+}
+
+#[derive(Serialize)]
+struct Joined {
+    ticket: String,
+    chunk_bytes: u32,
+}
+
+#[derive(Serialize)]
+struct TransferGrant<'a> {
+    grant: &'a str,
+}
+
+pub struct PendingManifest {
+    pub files: Vec<(String, u64)>,
+    pub time_left: Duration,
+}
+
+impl LanReceiver {
+    pub async fn enable(ip: Ipv4Addr, staging_root: &Path) -> io::Result<Self> {
+        Self::bind(ip, staging_root, false).await
+    }
+
+    async fn bind(ip: Ipv4Addr, staging_root: &Path, loopback: bool) -> io::Result<Self> {
+        if !(ip.is_private() || loopback && ip.is_loopback()) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "select a private LAN address"));
+        }
+
+        let listener = TcpListener::bind((ip, 0)).await?;
+        let address = listener.local_addr()?;
+        let staging = tempfile::tempdir_in(staging_root)?;
+        let protocol = ProtocolHandle::new(
+            Config::all_extensions()
+                .with_base_path("/files")
+                .with_max_size(u64::from(CHUNK_BYTES.get()))
+                .with_max_chunk_size(u64::from(CHUNK_BYTES.get()))
+                .with_max_intake_buffer(u64::from(CHUNK_BYTES.get())),
+            FileStorage::new(staging.path().join("storage")).await.map_err(io::Error::other)?,
+            FileStateStore::new(staging.path().join("state")).await.map_err(io::Error::other)?,
+            FileLocker::new(staging.path().join("locks")).await.map_err(io::Error::other)?,
+            NoopHookExecutor::new(),
+        );
+        let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
+            .map_err(io::Error::other)?;
+        let receiver = Arc::new(Receiver::new(NonZeroUsize::new(4).unwrap()));
+        let state = Arc::new(LanState {
+            address,
+            origin: format!("http://{address}"),
+            started: Instant::now(),
+            loopback,
+            closing: AtomicBool::new(false),
+            requests: Semaphore::new(24),
+            receiver,
+            pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
+            _staging: staging,
+        });
+        let app = Router::new()
+            .route("/api/join", post(join))
+            .route("/api/status", get(status))
+            .layer(DefaultBodyLimit::max(1024 * 1024))
+            .with_state(state.clone())
+            .merge(state.receiver.protect(uploads.clone()))
+            .layer(middleware::from_fn_with_state(state.clone(), lan_only));
+        let (stop, stopping) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                .with_graceful_shutdown(async { let _ = stopping.await; })
+                .await
+        });
+        Ok(Self { state, uploads, stop: Some(stop), task: Some(task) })
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.state.address
+    }
+
+    /// Place the join secret in the URL fragment, outside HTTP request URLs.
+    pub async fn qr_url(&self) -> Option<String> {
+        if self.state.started.elapsed() >= JOIN_TTL {
+            return None;
+        }
+        let pairing = self.state.pairing.lock().await;
+        match &*pairing {
+            Pairing::Open(secret) => Some(format!("{}/#join={}", self.state.origin, secret_text(secret))),
+            _ => None,
+        }
+    }
+
+    pub async fn pending(&self) -> Option<PendingManifest> {
+        let pairing = self.state.pairing.lock().await;
+        let Pairing::Pending { files, expires, .. } = &*pairing else {
+            return None;
+        };
+        let time_left = expires.checked_duration_since(Instant::now())?;
+        Some(PendingManifest {
+            files: files.iter().map(|file| (file.path.clone(), file.bytes)).collect(),
+            time_left,
+        })
+    }
+
+    /// This method is available to the native desktop only.
+    pub async fn approve(&self) -> io::Result<()> {
+        let mut pairing = self.state.pairing.lock().await;
+        let Pairing::Pending { ticket, .. } = &*pairing else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no pending request"));
+        };
+        let ticket = *ticket;
+        let grant = self.state.receiver.approve(REQUEST_ID, self.state.started.elapsed())
+            .await.map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "approval has expired"))?;
+        *pairing = Pairing::Approved { ticket, grant };
+        Ok(())
+    }
+
+    /// The desktop provides a path resolved inside its chosen destination.
+    pub async fn finish_file(&self, file: usize, destination: &Path) -> io::Result<()> {
+        self.state.receiver.finish_file(REQUEST_ID, file, &self.uploads, destination).await
+    }
+
+    pub async fn disable(mut self) -> io::Result<()> {
+        self.signal_stop();
+        self.state.receiver.revoke().await;
+        *self.state.pairing.lock().await = Pairing::Closed;
+        if let Some(task) = self.task.take() {
+            task.await.map_err(io::Error::other)??;
+        }
+        Ok(())
+    }
+
+    fn signal_stop(&mut self) {
+        self.state.closing.store(true, Ordering::Release);
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+    }
+}
+
+impl Drop for LanReceiver {
+    fn drop(&mut self) {
+        self.signal_stop();
+    }
+}
+
+async fn lan_only(
+    State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if state.closing.load(Ordering::Acquire) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let host = state.address.to_string();
+    if !matches!(peer.ip(), std::net::IpAddr::V4(ip) if ip.is_private() || state.loopback && ip.is_loopback())
+        || request.headers().get(HOST).and_then(|v| v.to_str().ok()) != Some(host.as_str())
+        || request.headers().get(ORIGIN).is_some_and(|origin| origin.as_bytes() != state.origin.as_bytes())
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Ok(_slot) = state.requests.try_acquire() else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    };
+    let mut response = match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    };
+    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn join(
+    State(state): State<Arc<LanState>>,
+    headers: axum::http::HeaderMap,
+    Json(files): Json<Vec<Offer>>,
+) -> Response {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut pairing = state.pairing.lock().await;
+    let Pairing::Open(secret) = &*pairing else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let now = Instant::now();
+    if now.duration_since(state.started) >= JOIN_TTL || !bool::from(secret.ct_eq(&presented)) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let manifest = Manifest::validate(
+        files.iter().map(|file| FileOffer {
+            path: file.path.clone(),
+            bytes: file.bytes,
+            sha256: file.sha256,
+        }).collect(),
+        ManifestLimits {
+            files: 1_000,
+            bytes_per_file: 32 * 1024 * 1024 * 1024,
+            bytes_per_transfer: 64 * 1024 * 1024 * 1024,
+            path_bytes: 1024,
+        },
+    );
+    let Ok(manifest) = manifest else {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    };
+    let Ok(ticket) = random_secret() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if state.receiver.submit(REQUEST_ID, now.duration_since(state.started), manifest).await.is_err() {
+        return StatusCode::CONFLICT.into_response();
+    }
+    *pairing = Pairing::Pending { ticket, expires: now + APPROVAL_TIMEOUT, files };
+    (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: CHUNK_BYTES.get() })).into_response()
+}
+
+async fn status(
+    State(state): State<Arc<LanState>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let pairing = state.pairing.lock().await;
+    match &*pairing {
+        Pairing::Pending { ticket, expires, .. } if bool::from(ticket.ct_eq(&presented)) => {
+            if Instant::now() < *expires {
+                StatusCode::ACCEPTED.into_response()
+            } else {
+                StatusCode::GONE.into_response()
+            }
+        }
+        Pairing::Approved { ticket, grant } if bool::from(ticket.ct_eq(&presented)) => {
+            Json(TransferGrant { grant }).into_response()
+        }
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha256};
+    use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream};
+
+    async fn http(
+        address: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> String {
+        let mut wire = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        for (name, value) in headers {
+            wire.push_str(&format!("{name}: {value}\r\n"));
+        }
+        wire.push_str("\r\n");
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(wire.as_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    fn response_body(response: &str) -> serde_json::Value {
+        let body = response.split_once("\r\n\r\n").unwrap().1;
+        serde_json::from_str(body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn receiver_pairs_transfers_and_disables_over_actual_tcp() {
+        let root = tempfile::tempdir().unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true).await.unwrap();
+        let address = server.address();
+        let qr = server.qr_url().await.unwrap();
+        let secret = qr.split_once("#join=").unwrap().1;
+        let join_auth = format!("Bearer {secret}");
+        let sha256: [u8; 32] = Sha256::digest(b"original").into();
+        let manifest = serde_json::to_vec(&serde_json::json!([
+            { "path": "original.dng", "bytes": 8, "sha256": sha256 }
+        ])).unwrap();
+        let join_headers = [
+            ("Authorization", join_auth.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        let joined = http(address, "POST", "/api/join", &join_headers, &manifest).await;
+        assert!(joined.starts_with("HTTP/1.1 201"));
+        let response = response_body(&joined);
+        let ticket_auth = format!("Bearer {}", response["ticket"].as_str().unwrap());
+        let replay = http(address, "POST", "/api/join", &join_headers, &manifest).await;
+        assert!(replay.starts_with("HTTP/1.1 401"));
+        assert!(server.qr_url().await.is_none());
+        let status_headers = [("Authorization", ticket_auth.as_str())];
+        let status = http(address, "GET", "/api/status", &status_headers, b"").await;
+        assert!(status.starts_with("HTTP/1.1 202"));
+        assert_eq!(server.pending().await.unwrap().files, [("original.dng".into(), 8)]);
+        server.approve().await.unwrap();
+
+        let status = http(address, "GET", "/api/status", &status_headers, b"").await;
+        let response = response_body(&status);
+        let upload_auth = format!("Bearer {}", response["grant"].as_str().unwrap());
+        let created = http(
+            address,
+            "POST",
+            "/files",
+            &[
+                ("Authorization", &upload_auth),
+                ("Tus-Resumable", "1.0.0"),
+                ("Upload-Length", "8"),
+                ("QRDrop-File", "0"),
+                ("QRDrop-Chunk", "0"),
+            ],
+            b"",
+        ).await;
+        assert!(created.starts_with("HTTP/1.1 201"));
+        let path = created.lines().find_map(|line| line.strip_prefix("location: ")).unwrap();
+        let checksum = format!("sha256 {}", STANDARD.encode(sha256));
+        let uploaded = http(
+            address,
+            "PATCH",
+            path,
+            &[
+                ("Authorization", &upload_auth),
+                ("Tus-Resumable", "1.0.0"),
+                ("Content-Type", "application/offset+octet-stream"),
+                ("Upload-Offset", "0"),
+                ("Upload-Checksum", &checksum),
+            ],
+            b"original",
+        ).await;
+        assert!(uploaded.starts_with("HTTP/1.1 204"));
+        let destination = root.path().join("original.dng");
+        server.finish_file(0, &destination).await.unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        server.disable().await.unwrap();
+        assert!(TcpStream::connect(address).await.is_err());
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+}
