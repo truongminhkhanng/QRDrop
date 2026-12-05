@@ -5,6 +5,15 @@ use std::{
 };
 
 use directories::{ProjectDirs, UserDirs};
+use serde::{Deserialize, Serialize};
+
+const HISTORY_LIMIT: usize = 20;
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct RecentFile {
+    pub path: String,
+    pub bytes: u64,
+}
 
 pub struct Settings {
     path: Option<PathBuf>,
@@ -33,15 +42,43 @@ impl Settings {
         let path = self.path.as_deref().ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, "configuration directory is unavailable")
         })?;
-        let parent = path.parent().unwrap();
-        fs::create_dir_all(parent)?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer(staged.as_file_mut(), &folder).map_err(io::Error::other)?;
-        staged.flush()?;
-        staged.as_file().sync_all()?;
-        staged.persist(path).map_err(|error| error.error)?;
+        write_json(path, &folder)?;
         Ok(folder)
     }
+
+    pub fn recent_files(&self) -> Vec<RecentFile> {
+        self.history_path()
+            .and_then(|path| fs::read(path).ok())
+            .and_then(|bytes| serde_json::from_slice::<Vec<RecentFile>>(&bytes).ok())
+            .unwrap_or_default()
+            .into_iter().take(HISTORY_LIMIT).collect()
+    }
+
+    pub fn record_files(&self, incoming: Vec<RecentFile>) -> io::Result<Vec<RecentFile>> {
+        let history = self.recent_files();
+        let recent: Vec<_> = incoming.into_iter().rev().chain(history).take(HISTORY_LIMIT).collect();
+        let path = self.history_path().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "configuration directory is unavailable")
+        })?;
+        write_json(&path, &recent)?;
+        Ok(recent)
+    }
+
+    fn history_path(&self) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.with_file_name("recent-files.json"))
+    }
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let parent = path.parent().unwrap();
+    fs::create_dir_all(parent)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(staged.as_file_mut(), value).map_err(io::Error::other)?;
+    staged.flush()?;
+    staged.as_file().sync_all()?;
+    staged.persist(path).map_err(|error| error.error)?;
+    Ok(())
+
 }
 
 #[cfg(test)]
@@ -63,4 +100,16 @@ mod tests {
         restarted.save_default_folder(&second).unwrap();
         assert_eq!(settings.default_folder(), Some(second.canonicalize().unwrap()));
     }
+    #[test]
+    fn history_keeps_only_the_latest_successful_receipts() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("receive-folder.json");
+        let settings = Settings { path: Some(path.clone()) };
+        let incoming = (0..25).map(|index| RecentFile { path: format!("fixture-{index}"), bytes: 4 }).collect();
+        assert_eq!(settings.record_files(incoming).unwrap().len(), 20);
+        let restarted = Settings { path: Some(path) };
+        assert_eq!(restarted.recent_files()[0].path, "fixture-24");
+        assert_eq!(restarted.recent_files()[19].path, "fixture-5");
+    }
+
 }

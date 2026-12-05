@@ -1,7 +1,7 @@
 //! Explicitly enabled LAN listener and desktop-controlled pairing.
 
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
@@ -69,6 +69,13 @@ struct Output {
     directory: Dir,
     saved: Mutex<HashSet<usize>>,
     count: AtomicUsize,
+    receipts: std::sync::Mutex<VecDeque<SavedFile>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedFile {
+    pub path: String,
+    pub bytes: u64,
 }
 
 struct NearbyRequest {
@@ -177,7 +184,7 @@ impl LanReceiver {
 
         let output = destination.map(|directory| -> io::Result<_> {
             let directory = Dir::open_ambient_dir(directory.canonicalize()?, ambient_authority())?;
-            Ok(Output { directory, saved: Mutex::default(), count: AtomicUsize::default() })
+            Ok(Output { directory, saved: Mutex::default(), count: AtomicUsize::default(), receipts: std::sync::Mutex::default() })
         }).transpose()?;
         let listener = TcpListener::bind((ip, 0)).await?;
         let address = listener.local_addr()?;
@@ -326,12 +333,22 @@ impl LanReceiver {
         true
     }
 
+    pub fn take_saved_files(&self) -> Vec<SavedFile> {
+        self.state.output.as_ref().map_or_else(Vec::new, |output| {
+            output.receipts.lock().unwrap_or_else(std::sync::PoisonError::into_inner).drain(..).collect()
+        })
+    }
+
     /// The desktop provides a path resolved inside its chosen destination.
     pub async fn finish_file(&self, file: usize, destination: &Path) -> io::Result<()> {
         self.state.receiver.finish_file(REQUEST_ID, file, &self.uploads, destination).await
     }
 
-    pub async fn disable(mut self) -> io::Result<()> {
+    pub async fn disable(self) -> io::Result<()> {
+        self.disable_and_collect().await.map(drop)
+    }
+
+    pub async fn disable_and_collect(mut self) -> io::Result<Vec<SavedFile>> {
         self.signal_stop();
         self.state.receiver.revoke().await;
         *self.state.pairing.lock().await = Pairing::Closed;
@@ -339,7 +356,7 @@ impl LanReceiver {
         if let Some(task) = self.task.take() {
             task.await.map_err(io::Error::other)??;
         }
-        Ok(())
+        Ok(self.take_saved_files())
     }
 
     fn signal_stop(&mut self) {
@@ -565,7 +582,7 @@ async fn finish(
     if !state.receiver.authorized(headers.get(AUTHORIZATION)).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let Some(name) = state.receiver.approved_path(REQUEST_ID, file).await else {
+    let Some(receipt) = state.receiver.approved_receipt(REQUEST_ID, file).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
 
@@ -574,13 +591,18 @@ async fn finish(
         return StatusCode::NO_CONTENT.into_response();
     }
 
-    let destination = match Destination::relative(&output.directory, Path::new(&name)) {
+    let destination = match Destination::relative(&output.directory, Path::new(&receipt.path)) {
         Ok(destination) => destination,
         Err(_) => return StatusCode::FORBIDDEN.into_response(),
     };
     match state.receiver.finish_at(REQUEST_ID, file, &state.uploads, destination).await {
         Ok(()) => {
             saved.insert(file);
+            let mut receipts = output.receipts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if receipts.len() >= 20 {
+                receipts.pop_front();
+            }
+            receipts.push_back(receipt);
             output.count.store(saved.len(), Ordering::Release);
             StatusCode::NO_CONTENT.into_response()
         }
@@ -789,6 +811,10 @@ mod tests {
         assert!(saved.starts_with("HTTP/1.1 204"));
         let retry = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(retry.starts_with("HTTP/1.1 204"));
+        let saved = server.take_saved_files();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].path, "Album/original.dng");
+        assert_eq!(saved[0].bytes, 8);
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         let denied = http(address, "POST", "/api/cancel", &[("Authorization", &join_auth)], b"").await;
         assert!(denied.starts_with("HTTP/1.1 401"));

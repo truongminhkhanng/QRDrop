@@ -10,7 +10,7 @@ use std::{net::{Ipv4Addr, SocketAddr}, path::PathBuf, thread::JoinHandle};
 use eframe::egui::{self, ColorImage, TextureHandle};
 use qrcode::{QrCode, types::Color};
 use receiver::{Command, Event, Snapshot};
-use settings::Settings;
+use settings::{RecentFile, Settings};
 use tokio::sync::mpsc;
 
 fn main() -> eframe::Result {
@@ -37,6 +37,7 @@ struct Desktop {
     folder: Option<PathBuf>,
     settings: Settings,
     settings_open: bool,
+    history: Vec<RecentFile>,
     checking_update: bool,
     update_status: Option<Result<Option<update::Available>, ()>>,
     default_folder: Option<PathBuf>,
@@ -63,6 +64,7 @@ impl Desktop {
         let addresses = lan_addresses();
         let settings = Settings::open();
         let default_folder = settings.default_folder();
+        let history = settings.recent_files();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = std::sync::mpsc::channel();
         let context = context.clone();
@@ -73,6 +75,7 @@ impl Desktop {
             folder: default_folder.clone(),
             settings,
             settings_open: false,
+            history,
             checking_update: false,
             update_status: None,
             default_folder,
@@ -141,6 +144,7 @@ impl Desktop {
                     }
                 }
                 Event::Devices(devices) => self.devices = devices,
+                Event::History(history) => self.history = history,
                 Event::Update(result) => {
                     self.checking_update = false;
                     self.update_status = Some(result);
@@ -338,6 +342,17 @@ impl eframe::App for Desktop {
                         self.request(Command::CancelPeer);
                     }
                 });
+                ui.separator();
+                ui.strong("Đã nhận gần đây");
+                if self.history.is_empty() {
+                    ui.weak("Tệp nhận thành công sẽ xuất hiện ở đây.");
+                } else {
+                    egui::ScrollArea::vertical().id_salt("recent-files").max_height(110.0).show(ui, |ui| {
+                        for file in &self.history {
+                            ui.label(format!("{} · {} byte", file.path, file.bytes));
+                        }
+                    });
+                }
                 if let Some(message) = self.message {
                     ui.label(message);
                 }

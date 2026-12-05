@@ -22,7 +22,7 @@ mod lan;
 mod peer;
 mod publish;
 
-pub use lan::{LanReceiver, PendingManifest, WebAssets};
+pub use lan::{LanReceiver, PendingManifest, SavedFile, WebAssets};
 pub use peer::PeerShare;
 pub use publish::publish_verified;
 use publish::{Destination, publish_at};
@@ -137,9 +137,10 @@ impl Receiver {
         })
     }
 
-    async fn approved_path(&self, request: u64, file: usize) -> Option<String> {
+    async fn approved_receipt(&self, request: u64, file: usize) -> Option<SavedFile> {
         let session = self.state.read().await;
-        Some(session.approval.approved(request)?.files().get(file)?.path.clone())
+        let file = session.approval.approved(request)?.files().get(file)?;
+        Some(SavedFile { path: file.path.clone(), bytes: file.bytes })
     }
 
     /// Complete one approved file by reading its registered Tus resources in

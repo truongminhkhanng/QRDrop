@@ -5,9 +5,9 @@ use std::{
     time::Duration,
 };
 
-use crate::discovery::Discovery;
+use crate::{discovery::Discovery, settings::{RecentFile, Settings}};
 use eframe::egui::Context;
-use qrdrop_tus_rs_check::{LanReceiver, PeerShare, PendingManifest, WebAssets};
+use qrdrop_tus_rs_check::{LanReceiver, PeerShare, PendingManifest, SavedFile, WebAssets};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WEB: WebAssets = WebAssets {
@@ -38,6 +38,7 @@ pub enum Event {
     Ready(Option<&'static str>),
     Shared(Option<(String, SocketAddr)>),
     Devices(Vec<SocketAddr>),
+    History(Vec<RecentFile>),
     Update(Result<Option<crate::update::Available>, ()>),
     Peer(Vec<String>),
     PeerOpened(Result<Arc<PeerShare>, ()>),
@@ -209,7 +210,12 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let context = context.clone();
                                 pull = Some(tokio::spawn(async move {
                                     let message = match share.save(file, &folder).await {
-                                        Ok(()) => "Đã lưu tệp trên máy tính.",
+                                        Ok(()) => {
+                                            if let Some(file) = share.files().get(file) {
+                                                record_saved(&events, vec![SavedFile { path: file.path.clone(), bytes: file.bytes }]);
+                                            }
+                                            "Đã lưu tệp trên máy tính."
+                                        }
                                         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                                             "Thư mục nhận đã có tệp trùng tên. Hãy chọn thư mục khác."
                                         }
@@ -239,7 +245,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let _ = task.await;
                             }
                             if let Some(listener) = running.take() {
-                                let _ = listener.disable().await;
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
                             }
                             approved = false;
                             expected = 0;
@@ -255,7 +261,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let _ = task.await;
                             }
                             if let Some(listener) = running.take() {
-                                let _ = listener.disable().await;
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
                             }
                             None
                         }
@@ -292,7 +298,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
             let _ = task.await;
         }
         if let Some(listener) = running {
-            let _ = listener.disable().await;
+            if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
         }
     });
 }
@@ -306,6 +312,7 @@ async fn send_snapshot(
 ) {
     let mut snapshot = Snapshot::default();
     if let Some(listener) = running {
+        record_saved(events, listener.take_saved_files());
         snapshot = Snapshot {
             enabled: true,
             receiving: listener.is_receiving(),
@@ -319,4 +326,14 @@ async fn send_snapshot(
     }
     let _ = events.send(Event::Snapshot(snapshot));
     context.request_repaint();
+}
+
+fn record_saved(events: &Sender<Event>, saved: Vec<SavedFile>) {
+    if saved.is_empty() {
+        return;
+    }
+    let entries: Vec<_> = saved.into_iter().map(|file| RecentFile { path: file.path, bytes: file.bytes }).collect();
+    if let Ok(recent) = Settings::open().record_files(entries) {
+        let _ = events.send(Event::History(recent));
+    }
 }
