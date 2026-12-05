@@ -10,6 +10,10 @@ QRDrop V2 lets a phone send files to a computer through its browser on the local
 
 Use a network you trust. The current development receiver uses HTTP, which does not encrypt network traffic. File data stays on the local network. QRDrop keeps the bytes supplied by the file picker, which may differ from the original image or video in the phone's photo library.
 
+## Check for updates
+
+Open **Cài đặt** (Settings) and select **Kiểm tra cập nhật** (Check for updates). QRDrop checks GitHub for a newer V2 release with an installer for the current platform. If it finds one, select **Xem bản cập nhật** (View update) to open the release page and choose when to install it.
+
 ## Developer checks
 
 Run these commands from the repository root.
@@ -55,6 +59,10 @@ Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, n�
 ### Gửi tệp từ máy tính
 
 Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi** hoặc **Chọn thư mục để gửi**. Bạn cũng có thể kéo tệp hoặc thư mục vào cửa sổ. Có thể gửi khi nhận tệp đang tắt. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Điện thoại tải từng tệp bằng trình duyệt. Khi nhận bằng QRDrop trên máy tính, ứng dụng giữ cấu trúc thư mục. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
+
+### Kiểm tra cập nhật
+
+Trong **Cài đặt**, chọn **Kiểm tra cập nhật**. Nếu có bản QRDrop V2 mới cho máy này, bấm **Xem bản cập nhật** để tải bộ cài từ trang phát hành. QRDrop chỉ liên hệ GitHub khi bạn yêu cầu kiểm tra.
 
 ### Kiểm thử bản phát triển
 

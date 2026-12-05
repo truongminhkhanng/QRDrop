@@ -22,6 +22,7 @@ pub enum Command {
     Refresh { address: Ipv4Addr, folder: PathBuf },
     OpenPeer(String),
     Browse,
+    CheckUpdate,
     RequestNearby(SocketAddr),
     Advertise(SocketAddr),
     StorePeer(Arc<PeerShare>),
@@ -37,6 +38,7 @@ pub enum Event {
     Ready(Option<&'static str>),
     Shared(Option<(String, SocketAddr)>),
     Devices(Vec<SocketAddr>),
+    Update(Result<Option<crate::update::Available>, ()>),
     Peer(Vec<String>),
     PeerOpened(Result<Arc<PeerShare>, ()>),
     PeerDone(&'static str),
@@ -133,6 +135,15 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                     discovery = Some(service);
                                 }
                             }
+                            continue;
+                        }
+                        Some(Command::CheckUpdate) => {
+                            let events = events.clone();
+                            let context = context.clone();
+                            tokio::spawn(async move {
+                                let _ = events.send(Event::Update(crate::update::check().await));
+                                context.request_repaint();
+                            });
                             continue;
                         }
                         Some(Command::Browse) => {

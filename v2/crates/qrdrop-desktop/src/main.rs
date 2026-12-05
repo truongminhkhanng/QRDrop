@@ -3,6 +3,7 @@
 mod discovery;
 mod receiver;
 mod settings;
+mod update;
 
 use std::{net::{Ipv4Addr, SocketAddr}, path::PathBuf, thread::JoinHandle};
 
@@ -36,6 +37,8 @@ struct Desktop {
     folder: Option<PathBuf>,
     settings: Settings,
     settings_open: bool,
+    checking_update: bool,
+    update_status: Option<Result<Option<update::Available>, ()>>,
     default_folder: Option<PathBuf>,
     snapshot: Snapshot,
     qr: Option<TextureHandle>,
@@ -70,6 +73,8 @@ impl Desktop {
             folder: default_folder.clone(),
             settings,
             settings_open: false,
+            checking_update: false,
+            update_status: None,
             default_folder,
             snapshot: Snapshot::default(),
             qr: None,
@@ -136,6 +141,11 @@ impl Desktop {
                     }
                 }
                 Event::Devices(devices) => self.devices = devices,
+                Event::Update(result) => {
+                    self.checking_update = false;
+                    self.update_status = Some(result);
+                }
+
                 Event::PeerOpened(result) => {
                     self.busy = false;
                     match result {
@@ -370,6 +380,29 @@ impl eframe::App for Desktop {
                         }
                     }
                 });
+                ui.separator();
+                ui.label(format!("Phiên bản {}", env!("CARGO_PKG_VERSION")));
+                if ui.add_enabled(!self.checking_update, egui::Button::new("Kiểm tra cập nhật")).clicked() {
+                    self.checking_update = self.commands.send(Command::CheckUpdate).is_ok();
+                    if !self.checking_update {
+                        self.update_status = Some(Err(()));
+                    }
+                }
+                if self.checking_update {
+                    ui.label("Đang kiểm tra bản cập nhật…");
+                } else if let Some(result) = &self.update_status {
+                    match result {
+                        Ok(Some(update)) => {
+                            ui.label(format!("Đã có phiên bản {}.", update.version));
+                            ui.hyperlink_to("Xem bản cập nhật", &update.release_url);
+                        }
+                        Ok(None) => { ui.label("Chưa có bản cập nhật cho máy này."); }
+                        Err(()) => {
+                            ui.label("Chưa kiểm tra được cập nhật. Hãy thử lại.");
+                            ui.hyperlink_to("Xem các bản phát hành", "https://github.com/truongminhkhanng/QRDrop/releases");
+                        }
+                    }
+                }
                 if ui.button("Xong").clicked() {
                     self.settings_open = false;
                 }
