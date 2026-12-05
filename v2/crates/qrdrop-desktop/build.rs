@@ -1,0 +1,11 @@
+use std::path::PathBuf;
+
+fn main() {
+    let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let bundle = root.join("../qrdrop-web/bundle");
+    for asset in ["qrdrop_web.js", "qrdrop_web_bg.wasm"] {
+        let path = bundle.join(asset);
+        println!("cargo:rerun-if-changed={}", path.display());
+        assert!(path.is_file(), "Build the QRDrop browser bundle before building desktop.");
+    }
+}
