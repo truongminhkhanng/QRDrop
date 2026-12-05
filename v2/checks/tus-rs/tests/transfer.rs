@@ -213,7 +213,8 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
     .unwrap();
     receiver.submit(1, Duration::ZERO, manifest).await.unwrap();
 
-    let headers = [("upload-length", "2"), ("authorization", GRANT)];
+    let unknown_grant = "Bearer AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let headers = [("upload-length", "2"), ("authorization", unknown_grant)];
     let denied = request(&app, "POST", "/files", &headers, b"", false).await;
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(std::fs::read_dir(root.path().join("state")).unwrap().count(), 0);
@@ -221,6 +222,8 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
 
     let grant = receiver.approve(1, Duration::ZERO).await.unwrap();
     let bearer = format!("Bearer {grant}");
+    let denied = request(&app, "POST", "/files", &headers, b"", false).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     let headers = [("upload-length", "2"), ("authorization", &bearer)];
     let created = request(&app, "POST", "/files", &headers, b"", false).await;
     let url = location(&created);
