@@ -1,12 +1,12 @@
 use std::{
     net::Ipv4Addr,
     path::PathBuf,
-    sync::mpsc::Sender,
+    sync::{Arc, mpsc::Sender},
     time::Duration,
 };
 
 use eframe::egui::Context;
-use qrdrop_tus_rs_check::{LanReceiver, PendingManifest, WebAssets};
+use qrdrop_tus_rs_check::{LanReceiver, PeerShare, PendingManifest, WebAssets};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WEB: WebAssets = WebAssets {
@@ -18,6 +18,9 @@ pub enum Command {
     Enable { address: Ipv4Addr, folder: PathBuf },
     Approve,
     Share(Vec<PathBuf>),
+    OpenPeer(String),
+    SavePeer { file: usize, folder: PathBuf },
+    CancelPeer,
     Disable,
     Shutdown,
 }
@@ -26,6 +29,8 @@ pub enum Event {
     Snapshot(Snapshot),
     Ready(Option<&'static str>),
     Shared(Option<String>),
+    Peer(Vec<String>),
+    PeerDone(&'static str),
 }
 
 #[derive(Default)]
@@ -49,6 +54,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         let mut running = None;
         let mut approved = false;
         let mut expected = 0;
+        let mut peer: Option<Arc<PeerShare>> = None;
+        let mut pull: Option<tokio::task::JoinHandle<()>> = None;
         let mut sharing: Option<tokio::task::JoinHandle<()>> = None;
         let mut timer = tokio::time::interval(Duration::from_millis(350));
         loop {
@@ -93,6 +100,54 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             }
                             None
                         }
+                        Some(Command::OpenPeer(link)) => {
+                            match PeerShare::connect(&link).await {
+                                Ok(share) => {
+                                    let files = share.files().iter().map(|file| file.path.clone()).collect();
+                                    let _ = events.send(Event::Peer(files));
+                                    peer = Some(Arc::new(share));
+                                    None
+                                }
+                                Err(_) => {
+                                    let _ = events.send(Event::Peer(Vec::new()));
+                                    peer = None;
+                                    Some("Không mở được liên kết. Kiểm tra mạng nội bộ rồi sao chép lại liên kết.")
+                                }
+                            }
+                        }
+                        Some(Command::SavePeer { file, folder }) => {
+                            if let Some(share) = peer.clone() {
+                                if let Some(previous) = pull.take() {
+                                    previous.abort();
+                                    let _ = previous.await;
+                                }
+                                let events = events.clone();
+                                let context = context.clone();
+                                pull = Some(tokio::spawn(async move {
+                                    let message = match share.save(file, &folder).await {
+                                        Ok(()) => "Đã lưu tệp trên máy tính.",
+                                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                                            "Thư mục nhận đã có tệp trùng tên. Hãy chọn thư mục khác."
+                                        }
+                                        Err(_) => "Chưa lưu được tệp. Kiểm tra kết nối và thư mục nhận rồi thử lại.",
+                                    };
+                                    let _ = events.send(Event::PeerDone(message));
+                                    context.request_repaint();
+                                }));
+                                continue;
+                            } else {
+                                let _ = events.send(Event::PeerDone("Hãy mở liên kết chia sẻ trước."));
+                                None
+                            }
+                        }
+                        Some(Command::CancelPeer) => {
+                            if let Some(task) = pull.take() {
+                                task.abort();
+                                let _ = task.await;
+                            }
+                            let _ = events.send(Event::PeerDone("Đã hủy tải tệp."));
+                            None
+                        }
                         Some(Command::Disable) => {
                             if let Some(task) = sharing.take() {
                                 task.abort();
@@ -115,6 +170,10 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
             send_snapshot(&events, &context, running.as_ref(), approved, expected).await;
             let _ = events.send(Event::Ready(message));
             context.request_repaint();
+        }
+        if let Some(task) = pull {
+            task.abort();
+            let _ = task.await;
         }
         if let Some(task) = sharing {
             task.abort();
