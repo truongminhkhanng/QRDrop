@@ -31,6 +31,10 @@ struct Desktop {
     qr: Option<TextureHandle>,
     qr_url: Option<String>,
     share_qr: Option<TextureHandle>,
+    share_url: Option<String>,
+    peer_link: String,
+    peer_files: Vec<String>,
+    downloading: bool,
     sharing: bool,
     busy: bool,
     message: Option<&'static str>,
@@ -55,6 +59,10 @@ impl Desktop {
             qr: None,
             qr_url: None,
             share_qr: None,
+            share_url: None,
+            peer_link: String::new(),
+            peer_files: Vec::new(),
+            downloading: false,
             sharing: false,
             busy: false,
             message: None,
@@ -82,6 +90,7 @@ impl Desktop {
                     }
                     if !snapshot.enabled {
                         self.share_qr = None;
+                        self.share_url = None;
                         self.sharing = false;
                     }
                     self.snapshot = snapshot;
@@ -89,10 +98,18 @@ impl Desktop {
                 Event::Shared(url) => {
                     self.sharing = false;
                     self.share_qr = url.as_deref().and_then(|url| qr_texture(context, url));
+                    self.share_url = url;
                     if self.share_qr.is_none() {
                         self.message = Some("Chưa thể chia sẻ tệp. Kiểm tra tệp đã chọn và dung lượng trống.");
                     }
                 }
+                Event::Peer(files) => self.peer_files = files,
+                Event::PeerDone(message) => {
+                    self.downloading = false;
+                    self.busy = false;
+                    self.message = Some(message);
+                }
+
                 Event::Ready(message) => {
                     self.message = message;
                     self.busy = false;
@@ -141,6 +158,27 @@ impl eframe::App for Desktop {
             }
             ui.add_space(20.0);
 
+            ui.collapsing("Nhận từ liên kết chia sẻ", |ui| {
+                ui.label("Liên kết chia sẻ");
+                ui.add(egui::TextEdit::singleline(&mut self.peer_link).password(true));
+                if ui.add_enabled(!self.busy && !self.peer_link.trim().is_empty(), egui::Button::new("Mở liên kết")).clicked() {
+                    self.request(Command::OpenPeer(self.peer_link.clone()));
+                }
+                let mut selected = None;
+                for (index, file) in self.peer_files.iter().enumerate() {
+                    if ui.add_enabled(!self.busy && self.folder.is_some(), egui::Button::new(format!("Lưu {file}"))).clicked() {
+                        selected = Some(index);
+                    }
+                }
+                if let (Some(file), Some(folder)) = (selected, self.folder.clone()) {
+                    self.request(Command::SavePeer { file, folder });
+                    self.downloading = self.busy;
+                }
+                if self.downloading && ui.button("Hủy tải tệp").clicked() {
+                    self.request(Command::CancelPeer);
+                }
+            });
+
             if !self.snapshot.enabled {
                 ui.label("Bật nhận tệp để tạo mã QR.");
                 let ready = self.address.is_some() && self.folder.is_some() && !self.busy;
@@ -156,6 +194,11 @@ impl eframe::App for Desktop {
                 if ui.add_enabled(!self.sharing && !self.busy, egui::Button::new("Chọn tệp để gửi")).clicked() {
                     if let Some(files) = rfd::FileDialog::new().pick_files() {
                         self.sharing = self.commands.send(Command::Share(files)).is_ok();
+                    }
+                }
+                if let Some(url) = &self.share_url {
+                    if ui.button("Sao chép liên kết gửi").clicked() {
+                        context.copy_text(url.clone());
                     }
                 }
                 if self.share_qr.is_some() && ui.button("Ẩn mã gửi").clicked() {
