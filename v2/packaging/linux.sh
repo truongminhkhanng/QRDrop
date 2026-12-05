@@ -12,7 +12,7 @@ Package: qrdrop-v2
 Version: 2.0.0~alpha.0
 Architecture: amd64
 Maintainer: QRDrop
-Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libx11-6, libwayland-client0
+Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0
 Recommends: xdg-desktop-portal, zenity
 Description: Send files over your local network
  QRDrop shares files between computers and phones over the local network.

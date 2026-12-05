@@ -123,12 +123,17 @@ jobs:
       - run: cargo +stable build --locked --release
       - run: cargo +stable test --locked --release
       - if: runner.os == 'Linux'
+        name: Build and install Ubuntu package
+        run: |
+          bash ../../packaging/linux.sh target/release/qrdrop-desktop dist
+          sudo apt-get install -y ./dist/QRDrop-V2-Ubuntu-amd64.deb
+      - if: runner.os == 'Linux'
         name: Launch native desktop and capture receive-off window
         shell: bash
         run: |
           mkdir -p smoke
           xvfb-run -a -s '-screen 0 1280x1024x24' bash -euc '
-            target/release/qrdrop-desktop &
+            /usr/bin/qrdrop-v2 &
             app_pid=$!
             trap "kill $app_pid 2>/dev/null || true" EXIT
             for _ in {1..50}; do
@@ -169,9 +174,6 @@ jobs:
       - if: runner.os == 'macOS'
         name: Build and test macOS disk image
         run: bash ../../packaging/macos.sh target/release/qrdrop-desktop dist
-      - if: runner.os == 'Linux'
-        name: Build and test Ubuntu package
-        run: bash ../../packaging/linux.sh target/release/qrdrop-desktop dist
       - name: Record installer SHA-256
         shell: pwsh
         run: |
