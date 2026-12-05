@@ -41,6 +41,8 @@ From the main screen, select **Chọn tệp để gửi** (Choose files to send)
 
 The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
 
+To verify installers and transfers on phones, follow the [physical device test guide](../docs/QRDROP_V2_DEVICE_TESTING.md).
+
 ## Tiếng Việt
 
 QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Trên máy tính, bật nhận tệp và duyệt danh sách trước khi gửi. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
@@ -71,3 +73,5 @@ Trong **Cài đặt**, chọn **Kiểm tra cập nhật**. Nếu có bản QRDro
 ### Kiểm thử bản phát triển
 
 Chạy [các lệnh kiểm thử và build](#developer-checks) từ thư mục gốc của dự án. GitHub Actions tạo gói trình duyệt bằng phiên bản wasm-bindgen được khóa trong dự án. Xem [các phiên triển khai và kết quả kiểm tra thư viện](../docs/QRDROP_V2_SESSIONS.md).
+
+Để xác minh bản cài và luồng truyền tệp trên điện thoại, dùng [hướng dẫn kiểm thử thiết bị thật](../docs/QRDROP_V2_DEVICE_TESTING.md).
