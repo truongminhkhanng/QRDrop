@@ -17,7 +17,8 @@ const WEB: WebAssets = WebAssets {
 pub enum Command {
     Enable { address: Ipv4Addr, folder: PathBuf },
     Approve,
-    Share(Vec<PathBuf>),
+    Share { address: Ipv4Addr, files: Vec<PathBuf> },
+    Refresh { address: Ipv4Addr, folder: PathBuf },
     OpenPeer(String),
     SavePeer { file: usize, folder: PathBuf },
     CancelPeer,
@@ -36,6 +37,7 @@ pub enum Event {
 #[derive(Default)]
 pub struct Snapshot {
     pub enabled: bool,
+    pub receiving: bool,
     pub qr_url: Option<String>,
     pub pending: Option<PendingManifest>,
     pub approved: bool,
@@ -85,7 +87,17 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 Some("Hãy bật nhận tệp trước.")
                             }
                         }
-                        Some(Command::Share(files)) => {
+                        Some(Command::Share { address, files }) => {
+                            if running.is_none() {
+                                match LanReceiver::enable_sharing(address, &std::env::temp_dir(), WEB).await {
+                                    Ok(listener) => { running = Some(listener); approved = false; expected = 0; }
+                                    Err(_) => {
+                                        let _ = events.send(Event::Shared(None));
+                                        context.request_repaint();
+                                        continue;
+                                    }
+                                }
+                            }
                             if let Some(listener) = &running {
                                 if let Some(previous) = sharing.take() {
                                     previous.abort();
@@ -148,6 +160,21 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             let _ = events.send(Event::PeerDone("Đã hủy tải tệp."));
                             None
                         }
+                        Some(Command::Refresh { address, folder }) => {
+                            if let Some(task) = sharing.take() {
+                                task.abort();
+                                let _ = task.await;
+                            }
+                            if let Some(listener) = running.take() {
+                                let _ = listener.disable().await;
+                            }
+                            approved = false;
+                            expected = 0;
+                            match LanReceiver::enable_with_web(address, &std::env::temp_dir(), WEB, &folder).await {
+                                Ok(listener) => { running = Some(listener); None }
+                                Err(_) => Some("Chưa tạo được mã QR mới. Kiểm tra mạng nội bộ rồi thử lại."),
+                            }
+                        }
                         Some(Command::Disable) => {
                             if let Some(task) = sharing.take() {
                                 task.abort();
@@ -196,6 +223,7 @@ async fn send_snapshot(
     if let Some(listener) = running {
         snapshot = Snapshot {
             enabled: true,
+            receiving: listener.is_receiving(),
             qr_url: listener.qr_url().await,
             pending: listener.pending().await,
             approved,
