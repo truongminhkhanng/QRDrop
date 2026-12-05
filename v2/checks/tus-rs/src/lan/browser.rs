@@ -104,13 +104,16 @@ impl Browser {
         let _ = self.client.delete(format!("{}/session/{}", self.base, self.id)).send().await;
     }
 
-    async fn wait_for(&self, script: &str) {
+    async fn wait_for(&self, stage: &str, script: &str) {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
             if self.script(script).await == Value::Bool(true) {
                 return;
             }
-            assert!(Instant::now() < until, "browser condition timed out");
+            if Instant::now() >= until {
+                let status = self.script("return document.querySelector('#status')?.textContent || ''").await;
+                panic!("browser stage {stage} timed out; status: {status}");
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
@@ -138,7 +141,7 @@ async fn wasm_browser_upload_and_download() {
     ).await.unwrap();
     let browser = Browser::start(&downloaded).await;
     browser.visit(&server.qr_url().await.unwrap()).await;
-    browser.wait_for("return !document.querySelector('#files').disabled").await;
+    browser.wait_for("initialize upload page", "return !document.querySelector('#files').disabled").await;
     browser.upload(&upload).await;
 
     let until = Instant::now() + Duration::from_secs(15);
@@ -152,12 +155,12 @@ async fn wasm_browser_upload_and_download() {
     }
     assert!(!incoming.join("fixture.dng").exists());
     server.approve().await.unwrap();
-    browser.wait_for("return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
+    browser.wait_for("verify and save upload", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
     assert_eq!(std::fs::read(incoming.join("fixture.dng")).unwrap(), data);
 
     let share = server.prepare_share(vec![upload]).await.unwrap();
     browser.visit(&share).await;
-    browser.wait_for("return !!document.querySelector('#downloads a')").await;
+    browser.wait_for("load download list", "return !!document.querySelector('#downloads a')").await;
     browser.click("#downloads a").await;
     let until = Instant::now() + Duration::from_secs(15);
     while !downloaded.join("fixture.dng").is_file() {
