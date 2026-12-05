@@ -30,7 +30,7 @@ jobs:
           cargo +stable test --locked --release --manifest-path v2/checks/tus-rs/Cargo.toml --lib --no-run
       - name: Compare verified receives
         env:
-          FULL: ${{ inputs.full }}
+          FULL: ${{ github.event_name == 'push' || inputs.full }}
         shell: bash
         run: |
           set -euo pipefail

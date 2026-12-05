@@ -1,0 +1,39 @@
+name: QRDrop V2 dependency audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [rewrite/rust-native-v2]
+    paths:
+      - '.github/workflows/qrdrop-v2-audit.yml'
+      - 'v2/**/Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable install cargo-audit --version 0.23.0 --locked
+      - name: Save dependency licenses and audit lockfiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit-results
+          failure=0
+          for component in checks/tus-rs crates/qrdrop-web crates/qrdrop-desktop; do
+            name=$(basename "$component")
+            cargo +stable metadata --locked --manifest-path "v2/$component/Cargo.toml" --format-version 1 |
+              jq -r '.packages[] | [.name, .version, (.license // .license_file // "unspecified"), (.source // "workspace")] | @tsv' |
+              sort > "audit-results/$name.licenses.tsv"
+            cargo audit --file "v2/$component/Cargo.lock" --json > "audit-results/$name.advisories.json" || failure=1
+          done
+          exit "$failure"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qrdrop-v2-dependency-audit
+          path: audit-results/
