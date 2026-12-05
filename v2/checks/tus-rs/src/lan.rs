@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -62,6 +62,7 @@ struct LanState {
 struct Output {
     directory: PathBuf,
     saved: Mutex<HashSet<usize>>,
+    count: AtomicUsize,
 }
 
 enum Pairing {
@@ -139,7 +140,7 @@ impl LanReceiver {
             if !directory.is_dir() {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "destination is not a directory"));
             }
-            Ok(Output { directory, saved: Mutex::default() })
+            Ok(Output { directory, saved: Mutex::default(), count: AtomicUsize::default() })
         }).transpose()?;
         let listener = TcpListener::bind((ip, 0)).await?;
         let address = listener.local_addr()?;
@@ -231,6 +232,13 @@ impl LanReceiver {
             .await.map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "approval has expired"))?;
         *pairing = Pairing::Approved { ticket, grant };
         Ok(())
+    }
+
+    pub fn saved_count(&self) -> usize {
+        match self.state.output.as_ref() {
+            Some(output) => output.count.load(Ordering::Acquire),
+            None => 0,
+        }
     }
 
     /// The desktop provides a path resolved inside its chosen destination.
@@ -415,6 +423,7 @@ async fn finish(
     match state.receiver.finish_file(REQUEST_ID, file, &state.uploads, &output.directory.join(name)).await {
         Ok(()) => {
             saved.insert(file);
+            output.count.store(saved.len(), Ordering::Release);
             StatusCode::NO_CONTENT.into_response()
         }
         Err(error) => {
