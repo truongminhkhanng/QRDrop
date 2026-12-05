@@ -30,6 +30,8 @@ struct Desktop {
     snapshot: Snapshot,
     qr: Option<TextureHandle>,
     qr_url: Option<String>,
+    share_qr: Option<TextureHandle>,
+    sharing: bool,
     busy: bool,
     message: Option<&'static str>,
     commands: mpsc::UnboundedSender<Command>,
@@ -52,6 +54,8 @@ impl Desktop {
             snapshot: Snapshot::default(),
             qr: None,
             qr_url: None,
+            share_qr: None,
+            sharing: false,
             busy: false,
             message: None,
             commands,
@@ -76,7 +80,18 @@ impl Desktop {
                         self.qr = snapshot.qr_url.as_deref().and_then(|url| qr_texture(context, url));
                         self.qr_url.clone_from(&snapshot.qr_url);
                     }
+                    if !snapshot.enabled {
+                        self.share_qr = None;
+                        self.sharing = false;
+                    }
                     self.snapshot = snapshot;
+                }
+                Event::Shared(url) => {
+                    self.sharing = false;
+                    self.share_qr = url.as_deref().and_then(|url| qr_texture(context, url));
+                    if self.share_qr.is_none() {
+                        self.message = Some("Chưa thể chia sẻ tệp. Kiểm tra tệp đã chọn và dung lượng trống.");
+                    }
                 }
                 Event::Ready(message) => {
                     self.message = message;
@@ -137,6 +152,23 @@ impl eframe::App for Desktop {
                 return;
             }
 
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.sharing && !self.busy, egui::Button::new("Chọn tệp để gửi")).clicked() {
+                    if let Some(files) = rfd::FileDialog::new().pick_files() {
+                        self.sharing = self.commands.send(Command::Share(files)).is_ok();
+                    }
+                }
+                if self.share_qr.is_some() && ui.button("Ẩn mã gửi").clicked() {
+                    self.share_qr = None;
+                }
+            });
+            if self.sharing {
+                ui.label("Đang chuẩn bị tệp để gửi…");
+            }
+            if let Some(qr) = &self.share_qr {
+                ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
+                ui.image((qr.id(), egui::vec2(210.0, 210.0)));
+            }
             if let Some(pending) = &self.snapshot.pending {
                 ui.label(format!("Điện thoại muốn gửi {} tệp.", pending.files.len()));
                 egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
@@ -150,10 +182,10 @@ impl eframe::App for Desktop {
                 }
             } else if self.snapshot.approved {
                 ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
-            } else if let Some(qr) = &self.qr {
+            } else if let Some(qr) = self.qr.as_ref().filter(|_| self.share_qr.is_none()) {
                 ui.label("Dùng camera điện thoại quét mã QR.");
                 ui.image((qr.id(), egui::vec2(240.0, 240.0)));
-            } else {
+            } else if self.share_qr.is_none() {
                 ui.label("Mã QR đã hết hạn. Hãy tắt rồi bật lại nhận tệp.");
             }
             ui.add_space(16.0);
