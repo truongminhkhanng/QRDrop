@@ -3,7 +3,7 @@
 use std::{
     collections::HashSet,
     io,
-    net::{Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -55,6 +55,7 @@ pub(crate) struct LanState {
     closing: AtomicBool,
     pub(crate) cancellation: watch::Sender<bool>,
     pub(crate) share: RwLock<Option<Arc<SharedDownload>>>,
+    nearby: Mutex<Option<NearbyRequest>>,
     requests: Semaphore,
     receiver: Arc<Receiver>,
     pairing: Mutex<Pairing>,
@@ -68,6 +69,13 @@ struct Output {
     directory: Dir,
     saved: Mutex<HashSet<usize>>,
     count: AtomicUsize,
+}
+
+struct NearbyRequest {
+    peer: IpAddr,
+    ticket: [u8; GRANT_BYTES],
+    expires: Instant,
+    approved: bool,
 }
 
 enum Pairing {
@@ -97,6 +105,11 @@ struct Offer {
 struct Joined {
     ticket: String,
     chunk_bytes: u32,
+}
+
+#[derive(Serialize)]
+struct NearbyTicket {
+    ticket: String,
 }
 
 #[derive(Serialize)]
@@ -193,6 +206,7 @@ impl LanReceiver {
             closing: AtomicBool::new(false),
             cancellation: watch::channel(false).0,
             share: RwLock::default(),
+            nearby: Mutex::default(),
             requests: Semaphore::new(24),
             receiver,
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
@@ -206,6 +220,8 @@ impl LanReceiver {
             .route("/api/status", get(status))
             .route("/api/cancel", post(cancel_receive))
             .route("/api/share", get(download::listing))
+            .route("/api/share/request", post(request_share))
+            .route("/api/share/access", get(share_access))
             .route("/api/download/{index}", get(download::download))
             .route("/api/finish/{file}", post(finish))
             .layer(DefaultBodyLimit::max(1024 * 1024))
@@ -282,9 +298,32 @@ impl LanReceiver {
                 return Err(io::Error::new(io::ErrorKind::Interrupted, "receiver has stopped"));
             }
             let url = format!("{}/#share={}", state.origin, new.token());
+            *state.nearby.lock().await = None;
             *share = Some(Arc::new(new));
             Ok(url)
         }
+    }
+
+    pub async fn has_live_share(&self) -> bool {
+        self.state.share.read().await.as_ref().is_some_and(|share| share.is_live())
+    }
+
+    pub async fn pending_share_access(&self) -> Option<IpAddr> {
+        let request = self.state.nearby.lock().await;
+        request.as_ref().filter(|request| !request.approved && Instant::now() < request.expires)
+            .map(|request| request.peer)
+    }
+
+    pub async fn approve_share_access(&self, peer: IpAddr) -> bool {
+        let mut requests = self.state.nearby.lock().await;
+        let Some(request) = requests.as_mut() else {
+            return false;
+        };
+        if request.peer != peer || request.approved || Instant::now() >= request.expires {
+            return false;
+        }
+        request.approved = true;
+        true
     }
 
     /// The desktop provides a path resolved inside its chosen destination.
@@ -445,6 +484,51 @@ async fn status(
     }
 }
 
+async fn request_share(
+    State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Response {
+    let share = state.share.read().await;
+    if !share.as_ref().is_some_and(|share| share.is_live()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let mut requests = state.nearby.lock().await;
+    let now = Instant::now();
+    if requests.as_ref().is_some_and(|request| now < request.expires) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let Ok(ticket) = random_secret() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    *requests = Some(NearbyRequest { peer: peer.ip(), ticket, expires: now + APPROVAL_TIMEOUT, approved: false });
+    (StatusCode::CREATED, Json(NearbyTicket { ticket: secret_text(&ticket) })).into_response()
+}
+
+async fn share_access(
+    State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let share = state.share.read().await;
+    let requests = state.nearby.lock().await;
+    let Some(request) = requests.as_ref().filter(|request|
+        request.peer == peer.ip() && bool::from(request.ticket.ct_eq(&presented))
+    ) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(share) = share.as_ref().filter(|share| share.is_live() && Instant::now() < request.expires) else {
+        return StatusCode::GONE.into_response();
+    };
+    if !request.approved {
+        return StatusCode::ACCEPTED.into_response();
+    }
+    let grant = share.token();
+    Json(TransferGrant { grant: &grant }).into_response()
+}
+
 async fn cancel_receive(
     State(state): State<Arc<LanState>>,
     headers: axum::http::HeaderMap,
@@ -578,6 +662,34 @@ mod tests {
         assert_eq!(resumed.split_once("\r\n\r\n").unwrap().1, "image");
         server.disable().await.unwrap();
         assert!(TcpStream::connect(address).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn nearby_share_requires_explicit_desktop_confirmation() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("sample.bin");
+        std::fs::write(&source, b"share").unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None, false).await.unwrap();
+        server.prepare_share(vec![source]).await.unwrap();
+        let address = server.address();
+        let requested = http(address, "POST", "/api/share/request", &[], b"").await;
+        assert!(requested.starts_with("HTTP/1.1 201"));
+        let ticket = response_body(&requested);
+        let auth = format!("Bearer {}", ticket["ticket"].as_str().unwrap());
+        let headers = [("Authorization", auth.as_str())];
+        let pending = http(address, "GET", "/api/share/access", &headers, b"").await;
+        assert!(pending.starts_with("HTTP/1.1 202"));
+        let denied = http(address, "GET", "/api/share", &headers, b"").await;
+        assert!(denied.starts_with("HTTP/1.1 401"));
+        assert!(!server.approve_share_access("192.168.1.20".parse().unwrap()).await);
+        assert!(server.approve_share_access(Ipv4Addr::LOCALHOST.into()).await);
+        let response = http(address, "GET", "/api/share/access", &headers, b"").await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        let grant = response_body(&response);
+        let auth = format!("Bearer {}", grant["grant"].as_str().unwrap());
+        let listed = http(address, "GET", "/api/share", &[("Authorization", &auth)], b"").await;
+        assert_eq!(response_body(&listed)["files"][0]["name"], "sample.bin");
+        server.disable().await.unwrap();
     }
 
     #[tokio::test]

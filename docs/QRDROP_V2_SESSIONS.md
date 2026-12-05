@@ -29,3 +29,14 @@ Revision Fileloft 0.3.1 nói trên chưa có gói tương ứng trên crates.io 
 Bộ kiểm tra Tus-RS dùng filesystem backend cùng bộ tình huống và thêm giới hạn request PATCH. Grant cố định chỉ tồn tại trong test. Các fixture chạy router trong tiến trình, không đo mạng thật hay hiệu năng ổ đĩa.
 
 Tus-RS đã qua cả ba bài kiểm tra trên CI 47505542692. Chọn Tus-RS làm backend ứng viên cho tích hợp V2. Revision thử nghiệm được khóa trong Cargo.toml và Cargo.lock. Khi cập nhật, kiểm tra thay đổi của Axum adapter, filesystem, checksum và concatenation, cập nhật revision cùng lockfile rồi chạy lại fixture trên CI. Tus-RS dùng giấy phép MIT hoặc Apache-2.0.
+
+## Số đo TCP loopback
+
+Một lượt trên cùng runner Ubuntu, fixture tổng hợp và các API nhận thật. Thời gian tính từ yêu cầu gửi đến khi file đã được xác minh và lưu. V1 là mã bộ nhận hiện tại ở nhánh V1 (1.1.0 đang phát triển), dùng chunk 8 MiB và gửi tuần tự. V2 dùng chunk 2 MiB, tối đa 4 yêu cầu đồng thời. Bài đo V1 kiểm tra trạng thái hoàn tất với khoảng chờ 20 ms, có thể ảnh hưởng đáng kể tới phép đo nhiều tệp nhỏ.
+
+| Dữ liệu | V1 | V2 |
+|---|---:|---:|
+| 1 tệp, 10 MiB | 0,107 giây · 93,19 MiB/s | 0,212 giây · 47,23 MiB/s |
+| 100 tệp, 4 KiB mỗi tệp | 2,564 giây | 0,275 giây |
+
+Số đo này không dự báo tốc độ trên điện thoại hoặc mạng Wi-Fi. Chưa dùng hai mẫu đơn để chọn cấu hình mặc định. [Log và số đo CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47511139491)

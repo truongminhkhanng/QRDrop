@@ -1,9 +1,10 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
+mod discovery;
 mod receiver;
 mod settings;
 
-use std::{net::Ipv4Addr, path::PathBuf, thread::JoinHandle};
+use std::{net::{Ipv4Addr, SocketAddr}, path::PathBuf, thread::JoinHandle};
 
 use eframe::egui::{self, ColorImage, TextureHandle};
 use qrcode::{QrCode, types::Color};
@@ -43,6 +44,7 @@ struct Desktop {
     share_url: Option<String>,
     peer_link: String,
     peer_files: Vec<String>,
+    devices: Vec<SocketAddr>,
     downloading: bool,
     sharing: bool,
     busy: bool,
@@ -76,6 +78,7 @@ impl Desktop {
             share_url: None,
             peer_link: String::new(),
             peer_files: Vec::new(),
+            devices: Vec::new(),
             downloading: false,
             sharing: false,
             busy: false,
@@ -121,12 +124,30 @@ impl Desktop {
                     }
                     self.snapshot = snapshot;
                 }
-                Event::Shared(url) => {
+                Event::Shared(share) => {
                     self.sharing = false;
-                    self.share_qr = url.as_deref().and_then(|url| qr_texture(context, url));
-                    self.share_url = url;
+                    self.share_qr = share.as_ref().and_then(|(url, _)| qr_texture(context, url));
+                    self.share_url = share.map(|(url, address)| {
+                        let _ = self.commands.send(Command::Advertise(address));
+                        url
+                    });
                     if self.share_qr.is_none() {
                         self.message = Some("Chưa thể chia sẻ tệp. Kiểm tra tệp đã chọn và dung lượng trống.");
+                    }
+                }
+                Event::Devices(devices) => self.devices = devices,
+                Event::PeerOpened(result) => {
+                    self.busy = false;
+                    match result {
+                        Ok(peer) => {
+                            self.peer_files = peer.files().iter().map(|file| file.path.clone()).collect();
+                            self.message = Some("Chọn tệp cần lưu.");
+                            let _ = self.commands.send(Command::StorePeer(peer));
+                        }
+                        Err(()) => {
+                            self.peer_files.clear();
+                            self.message = Some("Chưa được phép tải tệp. Kiểm tra máy gửi rồi thử lại.");
+                        }
                     }
                 }
                 Event::Peer(files) => self.peer_files = files,
@@ -269,7 +290,23 @@ impl eframe::App for Desktop {
                     ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
                     ui.image((qr.id(), egui::vec2(210.0, 210.0)));
                 }
-                ui.collapsing("Nhận từ liên kết chia sẻ", |ui| {
+                if let Some(peer) = self.snapshot.nearby {
+                    ui.label(format!("Thiết bị {} muốn tải tệp đang chia sẻ.", peer));
+                    if ui.add_enabled(!self.busy, egui::Button::new("Cho phép tải tệp")).clicked() {
+                        self.request(Command::ApproveNearby(peer));
+                    }
+                }
+                ui.collapsing("Nhận từ máy tính khác", |ui| {
+                    if ui.add_enabled(!self.busy, egui::Button::new("Tìm thiết bị")).clicked() {
+                        self.request(Command::Browse);
+                    }
+                    let devices = self.devices.clone();
+                    for address in devices {
+                        if ui.add_enabled(!self.busy, egui::Button::new(format!("Yêu cầu tải tệp từ {}", address.ip()))).clicked() {
+                            self.request(Command::RequestNearby(address));
+                            self.message = Some("Đang chờ máy gửi cho phép…");
+                        }
+                    }
                     ui.label("Liên kết chia sẻ");
                     ui.add(egui::TextEdit::singleline(&mut self.peer_link).password(true));
                     if ui.add_enabled(!self.busy && !self.peer_link.trim().is_empty(), egui::Button::new("Mở liên kết")).clicked() {

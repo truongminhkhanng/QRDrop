@@ -1,6 +1,6 @@
 //! Native client for an explicitly shared LAN link.
 
-use std::{io, net::Ipv4Addr, num::NonZeroU32, path::Path, time::Duration};
+use std::{io, net::{IpAddr, Ipv4Addr, SocketAddr}, num::NonZeroU32, path::Path, time::Duration};
 
 use axum::body::Bytes;
 use cap_std::{ambient_authority, fs::Dir};
@@ -35,6 +35,32 @@ struct OfferedFile {
 }
 
 impl PeerShare {
+    pub async fn request_nearby(address: SocketAddr) -> io::Result<Self> {
+        if !matches!(address.ip(), IpAddr::V4(ip) if ip.is_private()) || address.port() == 0 {
+            return Err(bad("expected a private IPv4 endpoint"));
+        }
+        let client = local_client()?;
+        let origin = format!("http://{address}");
+        let response = client.post(format!("{origin}/api/share/request")).send().await.map_err(offline)?;
+        if response.status() != StatusCode::CREATED {
+            return Err(bad("device is not accepting nearby requests"));
+        }
+        let ticket = response_secret(response, "ticket").await?;
+        for _ in 0..32 {
+            let response = client.get(format!("{origin}/api/share/access")).bearer_auth(&ticket)
+                .send().await.map_err(offline)?;
+            match response.status() {
+                StatusCode::OK => {
+                    let grant = response_secret(response, "grant").await?;
+                    return Self::connect(&format!("{origin}/#share={grant}")).await;
+                }
+                StatusCode::ACCEPTED => tokio::time::sleep(Duration::from_secs(1)).await,
+                _ => return Err(io::Error::new(io::ErrorKind::PermissionDenied, "nearby request expired")),
+            }
+        }
+        Err(io::Error::new(io::ErrorKind::TimedOut, "nearby request expired"))
+    }
+
     pub async fn connect(link: &str) -> io::Result<Self> {
         Self::connect_inner(link, false).await
     }
@@ -57,13 +83,7 @@ impl PeerShare {
             .ok_or_else(|| bad("missing share token"))?
             .to_owned();
         url.set_fragment(None);
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(offline)?;
+        let client = local_client()?;
         let listing = client.get(url.join("api/share").map_err(|_| bad("invalid LAN link"))?)
             .bearer_auth(&ticket)
             .send().await.map_err(offline)?;
@@ -154,6 +174,25 @@ async fn read_bounded(mut response: Response, limit: u64) -> io::Result<Vec<u8>>
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn local_client() -> io::Result<Client> {
+    Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(offline)
+}
+
+async fn response_secret(response: Response, key: &str) -> io::Result<String> {
+    let bytes = read_bounded(response, 2048).await?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| bad("invalid access response"))?;
+    json.get(key).and_then(|value| value.as_str())
+        .filter(|value| value.len() == 43 && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')))
+        .map(str::to_owned)
+        .ok_or_else(|| bad("invalid access credential"))
 }
 
 fn bad(message: &'static str) -> io::Error {

@@ -121,8 +121,12 @@ impl SharedDownload {
         secret_text(&self.secret)
     }
 
+    pub(crate) fn is_live(&self) -> bool {
+        Instant::now() < self.expires
+    }
+
     fn accepts(&self, candidate: &[u8; GRANT_BYTES]) -> bool {
-        Instant::now() < self.expires && bool::from(self.secret.ct_eq(candidate))
+        self.is_live() && bool::from(self.secret.ct_eq(candidate))
     }
 }
 
