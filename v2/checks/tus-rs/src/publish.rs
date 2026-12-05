@@ -3,7 +3,7 @@
 use std::{io, path::Path};
 
 use axum::body::Bytes;
-use futures_util::{TryStream, TryStreamExt};
+use futures_util::{StreamExt, TryStream, TryStreamExt};
 use qrdrop_core::FileOffer;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -24,8 +24,9 @@ pub async fn publish_verified(
     let mut writer = tokio::fs::File::from_std(file);
     let mut hash = Sha256::new();
     let mut remaining = expected.bytes;
-    let mut source = std::pin::pin!(source);
-    while let Some(bytes) = source.try_next().await? {
+    let mut source = std::pin::pin!(source.into_stream());
+    while let Some(result) = source.next().await {
+        let bytes = result?;
         remaining = remaining
             .checked_sub(bytes.len() as u64)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "file exceeds approved length"))?;
