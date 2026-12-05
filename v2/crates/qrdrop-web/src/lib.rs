@@ -43,6 +43,14 @@ pub fn start() -> std::result::Result<(), JsValue> {
         .get_element_by_id("files")
         .ok_or_else(|| JsValue::from_str("missing file input"))?
         .dyn_into::<HtmlInputElement>()?;
+    let folder = document
+        .get_element_by_id("folder")
+        .ok_or_else(|| JsValue::from_str("missing folder input"))?
+        .dyn_into::<HtmlInputElement>()?;
+    let folder_supported = js_sys::Reflect::has(folder.as_ref(), &JsValue::from_str("webkitdirectory"))?;
+    if !folder_supported {
+        hide_picker(&document, &folder, "folder-label");
+    }
     let status = document
         .get_element_by_id("status")
         .ok_or_else(|| JsValue::from_str("missing transfer status"))?;
@@ -51,10 +59,8 @@ pub fn start() -> std::result::Result<(), JsValue> {
         if let Some(title) = document.get_element_by_id("title") {
             title.set_text_content(Some("Tải tệp từ máy tính"));
         }
-        let _ = input.set_attribute("hidden", "");
-        if let Some(label) = document.get_element_by_id("file-label") {
-            let _ = label.set_attribute("hidden", "");
-        }
+        hide_picker(&document, &input, "file-label");
+        hide_picker(&document, &folder, "folder-label");
         let ticket = share.to_owned();
         spawn_local(async move {
             if let Err(error) = show_downloads(&ticket, &document, &status).await {
@@ -68,35 +74,68 @@ pub fn start() -> std::result::Result<(), JsValue> {
         status.set_text_content(Some("Quét mã QR trên máy tính để gửi tệp."));
         return Ok(());
     };
-    let join = join.to_owned();
     input.set_disabled(false);
-    status.set_text_content(Some("Chọn các tệp bạn muốn gửi."));
-    let on_change = {
+    status.set_text_content(Some(if folder_supported { "Chọn tệp hoặc thư mục để gửi." } else { "Chọn các tệp bạn muốn gửi." }));
+    bind_picker(&input, &folder, &status, join, folder_supported)?;
+    if folder_supported {
+        folder.set_disabled(false);
+        bind_picker(&folder, &input, &status, join, true)?;
+    }
+    Ok(())
+}
+
+fn hide_picker(document: &web_sys::Document, input: &HtmlInputElement, label_id: &str) {
+    let _ = input.set_attribute("hidden", "");
+    if let Some(label) = document.get_element_by_id(label_id) {
+        let _ = label.set_attribute("hidden", "");
+    }
+}
+
+fn bind_picker(
+    input: &HtmlInputElement,
+    other: &HtmlInputElement,
+    status: &Element,
+    join: &str,
+    enable_other: bool,
+) -> std::result::Result<(), JsValue> {
+    let callback = {
         let input = input.clone();
+        let other = other.clone();
+        let status = status.clone();
+        let join = join.to_owned();
         wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-            let Some(files) = input.files() else { return };
-            if files.length() == 0 {
+            let Some(selected) = input.files() else { return };
+            if selected.length() == 0 {
                 return;
             }
-            let files: Vec<_> = (0..files.length()).filter_map(|index| files.get(index)).collect();
+            let files: Vec<_> = (0..selected.length()).filter_map(|index| selected.get(index)).collect();
             input.set_disabled(true);
+            other.set_disabled(true);
             let status = status.clone();
             let join = join.clone();
             let input = input.clone();
+            let other = other.clone();
             spawn_local(async move {
                 match send(files, &join, &status).await {
                     Ok(()) => status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính.")),
                     Err(error) => {
                         status.set_text_content(Some(&error));
                         input.set_disabled(false);
+                        other.set_disabled(!enable_other);
                     }
                 }
             });
         })
     };
-    input.add_event_listener_with_callback("change", on_change.as_ref().unchecked_ref())?;
-    on_change.forget();
+    input.add_event_listener_with_callback("change", callback.as_ref().unchecked_ref())?;
+    callback.forget();
     Ok(())
+}
+
+fn selected_path(file: &File) -> String {
+    js_sys::Reflect::get(file.as_ref(), &JsValue::from_str("webkitRelativePath"))
+        .ok().and_then(|value| value.as_string()).filter(|path| !path.is_empty())
+        .unwrap_or_else(|| file.name())
 }
 
 #[derive(Deserialize)]
@@ -146,7 +185,7 @@ async fn send(files: Vec<File>, join: &str, status: &Element) -> Result<()> {
     for file in &files {
         status.set_text_content(Some(&format!("Đang kiểm tra {}", file.name())));
         offers.push(Offer {
-            path: file.name(),
+            path: selected_path(file),
             bytes: file.size() as u64,
             sha256: hash_file(file).await?,
         });

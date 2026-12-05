@@ -9,3 +9,5 @@ input { display: block; font: inherit; max-width: 100%; }
 [hidden], #downloads:empty { display: none; }
 #downloads { padding-left: 1.2rem; }
 #downloads li { margin-block: .7rem; overflow-wrap: anywhere; }
+
+#folder-label { margin-top: 1rem; }

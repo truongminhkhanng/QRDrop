@@ -1,26 +1,69 @@
 //! Verified, no-clobber publication of an assembled file.
 
-use std::{io, path::Path};
+use std::{ffi::OsString, io, path::{Component, Path}};
 
 use axum::body::Bytes;
+use cap_fs_ext::DirExt;
+use cap_std::{ambient_authority, fs::Dir};
 use futures_util::{StreamExt, TryStream, TryStreamExt};
 use qrdrop_core::FileOffer;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-/// Publish exactly the approved bytes using staging on the same filesystem.
-/// The destination comes from the desktop's validated storage layer.
+pub(crate) struct Destination {
+    dir: Dir,
+    leaf: OsString,
+}
+
+impl Destination {
+    pub(crate) fn trusted(path: &Path) -> io::Result<Self> {
+        let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
+        let root = Dir::open_ambient_dir(parent, ambient_authority())?;
+        Self::relative(&root, Path::new(path.file_name().ok_or_else(invalid_path)?))
+    }
+
+    pub(crate) fn relative(root: &Dir, path: &Path) -> io::Result<Self> {
+        let mut dir = root.try_clone()?;
+        if path.components().any(|component| !matches!(component, Component::Normal(_))) {
+            return Err(invalid_path());
+        }
+        let leaf = path.file_name().ok_or_else(invalid_path)?.to_owned();
+        let parent = path.parent().ok_or_else(invalid_path)?;
+        for component in parent.components() {
+            let name = component.as_os_str();
+            match dir.create_dir(name) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            dir = dir.open_dir_nofollow(name)?;
+        }
+        Ok(Self { dir, leaf })
+    }
+}
+
+fn invalid_path() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "invalid receiving path")
+}
+
+/// Publish exactly the approved bytes to a destination path resolved by the
+/// desktop. For sender-supplied relative paths, use a directory capability.
 pub async fn publish_verified(
     source: impl TryStream<Ok = Bytes, Error = io::Error>,
     expected: &FileOffer,
     destination: &Path,
 ) -> io::Result<()> {
-    let parent = destination
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing destination directory"))?;
+    publish_at(source, expected, Destination::trusted(destination)?).await
+}
 
-    let (file, staging) = tempfile::NamedTempFile::new_in(parent)?.into_parts();
+pub(crate) async fn publish_at(
+    source: impl TryStream<Ok = Bytes, Error = io::Error>,
+    expected: &FileOffer,
+    destination: Destination,
+) -> io::Result<()> {
+    let staging = cap_tempfile::tempdir_in(&destination.dir)?;
+    let file = staging.create("data")?.into_std();
     let mut writer = tokio::fs::File::from_std(file);
     let mut hash = Sha256::new();
     let mut remaining = expected.bytes;
@@ -44,7 +87,7 @@ pub async fn publish_verified(
     writer.flush().await?;
     writer.sync_all().await?;
     drop(writer);
-    staging.persist_noclobber(destination).map_err(|error| error.error)?;
+    staging.hard_link("data", &destination.dir, &destination.leaf)?;
     Ok(())
 }
 
@@ -80,4 +123,21 @@ mod tests {
         assert_eq!(std::fs::read(destination).unwrap(), b"existing");
         assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn relative_destination_creates_folders_without_following_symlinks() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        symlink(outside.path(), root.path().join("linked")).unwrap();
+        let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+        assert!(Destination::relative(&dir, Path::new("linked/file")).is_err());
+        assert!(Destination::relative(&dir, Path::new("../file")).is_err());
+        let destination = Destination::relative(&dir, Path::new("Album/A/file")).unwrap();
+        let expected = FileOffer { path: "Album/A/file".into(), bytes: 3, sha256: Sha256::digest(b"abc").into() };
+        publish_at(stream::iter([Ok(Bytes::from_static(b"abc"))]), &expected, destination).await.unwrap();
+        assert_eq!(std::fs::read(root.path().join("Album/A/file")).unwrap(), b"abc");
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+
 }

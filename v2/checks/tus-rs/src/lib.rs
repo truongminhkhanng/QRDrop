@@ -25,6 +25,7 @@ mod publish;
 pub use lan::{LanReceiver, PendingManifest, WebAssets};
 pub use peer::PeerShare;
 pub use publish::publish_verified;
+use publish::{Destination, publish_at};
 
 const GRANT_BYTES: usize = 32;
 const CHUNK_BYTES: NonZeroU32 = NonZeroU32::new(2 * MIB).unwrap();
@@ -123,6 +124,16 @@ impl Receiver {
         uploads: &Router,
         destination: &Path,
     ) -> io::Result<()> {
+        self.finish_at(request, file, uploads, Destination::trusted(destination)?).await
+    }
+
+    async fn finish_at(
+        &self,
+        request: u64,
+        file: usize,
+        uploads: &Router,
+        destination: Destination,
+    ) -> io::Result<()> {
         let _permit = self.requests.try_acquire().map_err(|_| {
             io::Error::new(io::ErrorKind::WouldBlock, "receiver is busy")
         })?;
@@ -166,7 +177,7 @@ impl Receiver {
                 }
             })
             .try_flatten();
-        let result = publish_verified(contents, expected, destination).await;
+        let result = publish_at(contents, expected, destination).await;
         drop(session);
         result
     }

@@ -21,6 +21,8 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use cap_std::{ambient_authority, fs::Dir};
+use crate::publish::Destination;
 use qrdrop_core::{APPROVAL_TIMEOUT, FileOffer, Manifest, ManifestLimits};
 use serde::{Deserialize, Serialize};
 use tokio::{net::TcpListener, sync::{Mutex, RwLock, Semaphore, oneshot, watch}, task::JoinHandle};
@@ -63,7 +65,7 @@ pub(crate) struct LanState {
 }
 
 struct Output {
-    directory: PathBuf,
+    directory: Dir,
     saved: Mutex<HashSet<usize>>,
     count: AtomicUsize,
 }
@@ -148,10 +150,7 @@ impl LanReceiver {
         }
 
         let output = destination.map(|directory| -> io::Result<_> {
-            let directory = directory.canonicalize()?;
-            if !directory.is_dir() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "destination is not a directory"));
-            }
+            let directory = Dir::open_ambient_dir(directory.canonicalize()?, ambient_authority())?;
             Ok(Output { directory, saved: Mutex::default(), count: AtomicUsize::default() })
         }).transpose()?;
         let listener = TcpListener::bind((ip, 0)).await?;
@@ -378,9 +377,6 @@ async fn join(
     if now.duration_since(state.started) >= JOIN_TTL || !bool::from(secret.ct_eq(&presented)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if state.output.is_some() && files.iter().any(|file| file.path.contains('/')) {
-        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
-    }
     let manifest = Manifest::validate(
         files.iter().map(|file| FileOffer {
             path: file.path.clone(),
@@ -445,17 +441,16 @@ async fn finish(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    // A desktop-selected directory is used with a validated leaf name. Folder
-    // uploads will need capability-based resolution for nested components.
-    if name.contains('/') {
-        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
-    }
     let mut saved = output.saved.lock().await;
     if saved.contains(&file) {
         return StatusCode::NO_CONTENT.into_response();
     }
 
-    match state.receiver.finish_file(REQUEST_ID, file, &state.uploads, &output.directory.join(name)).await {
+    let destination = match Destination::relative(&output.directory, Path::new(&name)) {
+        Ok(destination) => destination,
+        Err(_) => return StatusCode::FORBIDDEN.into_response(),
+    };
+    match state.receiver.finish_at(REQUEST_ID, file, &state.uploads, destination).await {
         Ok(()) => {
             saved.insert(file);
             output.count.store(saved.len(), Ordering::Release);
@@ -578,7 +573,7 @@ mod tests {
         let join_auth = format!("Bearer {secret}");
         let sha256: [u8; 32] = Sha256::digest(b"original").into();
         let manifest = serde_json::to_vec(&serde_json::json!([
-            { "path": "original.dng", "bytes": 8, "sha256": sha256 }
+            { "path": "Album/original.dng", "bytes": 8, "sha256": sha256 }
         ])).unwrap();
         let join_headers = [
             ("Authorization", join_auth.as_str()),
@@ -594,7 +589,7 @@ mod tests {
         let status_headers = [("Authorization", ticket_auth.as_str())];
         let status = http(address, "GET", "/api/status", &status_headers, b"").await;
         assert!(status.starts_with("HTTP/1.1 202"));
-        assert_eq!(server.pending().await.unwrap().files, [("original.dng".into(), 8)]);
+        assert_eq!(server.pending().await.unwrap().files, [("Album/original.dng".into(), 8)]);
         server.approve().await.unwrap();
 
         let status = http(address, "GET", "/api/status", &status_headers, b"").await;
@@ -630,7 +625,7 @@ mod tests {
             b"original",
         ).await;
         assert!(uploaded.starts_with("HTTP/1.1 204"));
-        let destination = root.path().join("original.dng");
+        let destination = root.path().join("Album/original.dng");
         let finish_headers = [("Authorization", upload_auth.as_str())];
         let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(saved.starts_with("HTTP/1.1 204"));
