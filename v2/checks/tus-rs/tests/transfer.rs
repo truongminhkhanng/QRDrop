@@ -196,17 +196,22 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
     );
     let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
         .unwrap();
-    let app = receiver.protect(uploads);
+    let app = receiver.protect(uploads.clone());
+    static FIRST: [u8; 2 * 1024 * 1024] = [23; 2 * 1024 * 1024];
+    let mut whole = Sha256::new();
+    whole.update(&FIRST[..]);
+    whole.update(b"ab");
+    let bytes = FIRST.len() as u64 + 2;
     let manifest = Manifest::validate(
         vec![FileOffer {
             path: "sample.dng".into(),
-            bytes: 2,
-            sha256: Sha256::digest(b"ab").into(),
+            bytes,
+            sha256: whole.finalize().into(),
         }],
         ManifestLimits {
             files: 1,
-            bytes_per_file: 2,
-            bytes_per_transfer: 2,
+            bytes_per_file: bytes,
+            bytes_per_transfer: bytes,
             path_bytes: 32,
         },
     )
@@ -228,7 +233,7 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
         ("upload-length", "3"),
         ("authorization", &bearer),
         ("qrdrop-file", "0"),
-        ("qrdrop-chunk", "0"),
+        ("qrdrop-chunk", "1"),
     ];
     assert_eq!(
         request(&app, "POST", "/files", &wrong, b"", false).await.status(),
@@ -238,7 +243,7 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
         ("upload-length", "2"),
         ("authorization", &bearer),
         ("qrdrop-file", "0"),
-        ("qrdrop-chunk", "0"),
+        ("qrdrop-chunk", "1"),
     ];
     let created = request(&app, "POST", "/files", &headers, b"", false).await;
     let url = location(&created);
@@ -276,6 +281,47 @@ async fn receiver_admission_prevents_writes_before_approval_and_after_revocation
     )
     .await;
     assert_eq!(accepted.status(), StatusCode::NO_CONTENT);
+    let destination = root.path().join("received.dng");
+    let incomplete = receiver.finish_file(1, 0, &uploads, &destination).await.unwrap_err();
+    assert_eq!(incomplete.kind(), std::io::ErrorKind::UnexpectedEof);
+    assert!(!destination.exists());
+
+    let length = FIRST.len().to_string();
+    let first = request(
+        &app,
+        "POST",
+        "/files",
+        &[
+            ("authorization", &bearer),
+            ("upload-length", &length),
+            ("qrdrop-file", "0"),
+            ("qrdrop-chunk", "0"),
+        ],
+        b"",
+        false,
+    )
+    .await;
+    let first = location(&first);
+    let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(&FIRST[..])));
+    let patched = request(
+        &app,
+        "PATCH",
+        first,
+        &[
+            ("authorization", &bearer),
+            ("content-type", "application/offset+octet-stream"),
+            ("upload-offset", "0"),
+            ("upload-checksum", &checksum),
+        ],
+        &FIRST,
+        false,
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::NO_CONTENT);
+    receiver.finish_file(1, 0, &uploads, &destination).await.unwrap();
+    let received = std::fs::read(destination).unwrap();
+    assert_eq!(&received[..FIRST.len()], &FIRST);
+    assert_eq!(&received[FIRST.len()..], b"ab");
     receiver.revoke().await;
 
     let denied = request(
