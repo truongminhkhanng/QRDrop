@@ -50,6 +50,7 @@ pub(crate) struct LanState {
     origin: String,
     started: Instant,
     loopback: bool,
+    receiving: bool,
     closing: AtomicBool,
     pub(crate) cancellation: watch::Sender<bool>,
     pub(crate) share: RwLock<Option<Arc<SharedDownload>>>,
@@ -114,7 +115,7 @@ pub struct PendingManifest {
 
 impl LanReceiver {
     pub async fn enable(ip: Ipv4Addr, staging_root: &Path) -> io::Result<Self> {
-        Self::bind(ip, staging_root, false, None, None).await
+        Self::bind(ip, staging_root, false, None, None, true).await
     }
 
     pub async fn enable_with_web(
@@ -123,7 +124,15 @@ impl LanReceiver {
         web: WebAssets,
         destination: &Path,
     ) -> io::Result<Self> {
-        Self::bind(ip, staging_root, false, Some(web), Some(destination)).await
+        Self::bind(ip, staging_root, false, Some(web), Some(destination), true).await
+    }
+
+    pub async fn enable_sharing(ip: Ipv4Addr, staging_root: &Path, web: WebAssets) -> io::Result<Self> {
+        Self::bind(ip, staging_root, false, Some(web), None, false).await
+    }
+
+    pub fn is_receiving(&self) -> bool {
+        self.state.receiving
     }
 
     async fn bind(
@@ -132,6 +141,7 @@ impl LanReceiver {
         loopback: bool,
         web: Option<WebAssets>,
         destination: Option<&Path>,
+        receiving: bool,
     ) -> io::Result<Self> {
         if !(ip.is_private() || loopback && ip.is_loopback()) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "select a private LAN address"));
@@ -166,6 +176,7 @@ impl LanReceiver {
             origin: format!("http://{address}"),
             started: Instant::now(),
             loopback,
+            receiving,
             closing: AtomicBool::new(false),
             cancellation: watch::channel(false).0,
             share: RwLock::default(),
@@ -204,7 +215,7 @@ impl LanReceiver {
 
     /// Place the join secret in the URL fragment, outside HTTP request URLs.
     pub async fn qr_url(&self) -> Option<String> {
-        if self.state.started.elapsed() >= JOIN_TTL {
+        if !self.state.receiving || self.state.started.elapsed() >= JOIN_TTL {
             return None;
         }
         let pairing = self.state.pairing.lock().await;
@@ -353,6 +364,9 @@ async fn join(
     headers: axum::http::HeaderMap,
     Json(files): Json<Vec<Offer>>,
 ) -> Response {
+    if !state.receiving {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -500,9 +514,13 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("sample.heic");
         std::fs::write(&source, b"original-image").unwrap();
-        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None)
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None, false)
             .await.unwrap();
         let address = server.address();
+        assert!(server.qr_url().await.is_none());
+        let rejected = http(address, "POST", "/api/join", &[("Content-Type", "application/json")], b"[]").await;
+        assert!(rejected.starts_with("HTTP/1.1 403"));
+
         let url = server.prepare_share(vec![source.clone()]).await.unwrap();
         let ticket = url.split_once("#share=").unwrap().1;
         std::fs::write(source, b"changed").unwrap();
@@ -531,7 +549,7 @@ mod tests {
         let mut bytes = vec![0x39; 2 * 1024 * 1024 + 93];
         bytes[2 * 1024 * 1024..].fill(0xA5);
         std::fs::write(&source, &bytes).unwrap();
-        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None).await.unwrap();
+        let server = LanReceiver::bind(Ipv4Addr::LOCALHOST, root.path(), true, None, None, false).await.unwrap();
         let url = server.prepare_share(vec![source]).await.unwrap();
         let peer = crate::PeerShare::connect_inner(&url, true).await.unwrap();
         peer.save(0, received.path()).await.unwrap();
@@ -548,6 +566,7 @@ mod tests {
             true,
             Some(WebAssets { module: b"export default function() {}", wasm: b"test asset" }),
             Some(root.path()),
+            true,
         ).await.unwrap();
         let address = server.address();
         let page = http(address, "GET", "/", &[], b"").await;
