@@ -45,6 +45,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable generate-lockfile
-      - run: cat Cargo.lock
       - run: cargo +stable test --locked
