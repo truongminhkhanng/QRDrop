@@ -133,19 +133,29 @@ jobs:
         run: |
           mkdir -p smoke
           xvfb-run -a -s '-screen 0 1280x1024x24' bash -euc '
+            started_ns=$(date +%s%N)
             /usr/bin/qrdrop-v2 &
             app_pid=$!
             trap "kill $app_pid 2>/dev/null || true" EXIT
-            for _ in {1..50}; do
+            for _ in {1..200}; do
               window=$(xdotool search --onlyvisible --name "^QRDrop$" | head -n 1 || true)
               if [[ -n "$window" ]]; then
+                visible_ns=$(date +%s%N)
+                {
+                  printf "time_to_visible_window_ms=%d\n" "$(( (visible_ns - started_ns) / 1000000 ))"
+                  printf "window_poll_interval_ms=50\n"
+                  awk "/^VmRSS:|^VmHWM:/" "/proc/$app_pid/status"
+                  printf "clock_ticks_per_second=%s\n" "$(getconf CLK_TCK)"
+                  awk "{print \"process_user_ticks=\" \$14; print \"process_system_ticks=\" \$15}" "/proc/$app_pid/stat"
+                } > smoke/startup.txt
+                cat smoke/startup.txt
                 sleep 1
                 import -window "$window" smoke/desktop.png
                 test -s smoke/desktop.png
                 exit 0
               fi
               kill -0 "$app_pid"
-              sleep 0.2
+              sleep 0.05
             done
             exit 1
           '
@@ -153,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qrdrop-v2-desktop-smoke-linux
-          path: v2/crates/qrdrop-desktop/smoke/desktop.png
+          path: v2/crates/qrdrop-desktop/smoke/
       - if: runner.os == 'Windows'
         name: Build and test Windows installer
         shell: pwsh
