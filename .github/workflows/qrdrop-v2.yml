@@ -57,14 +57,64 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: rustup target add wasm32-unknown-unknown --toolchain stable
       - run: cargo +stable build --locked --release --target wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('v2/crates/qrdrop-web/Cargo.lock') }}
       - name: Generate browser bundle
         run: |
           wasm_bindgen_version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
           test -n "$wasm_bindgen_version"
-          cargo +stable install wasm-bindgen-cli --version "$wasm_bindgen_version" --locked
+          if ! wasm-bindgen --version 2>/dev/null | grep -Fx "wasm-bindgen $wasm_bindgen_version"; then
+            cargo +stable install wasm-bindgen-cli --version "$wasm_bindgen_version" --locked
+          fi
           wasm-bindgen --target web --out-dir bundle target/wasm32-unknown-unknown/release/qrdrop_web.wasm
       - uses: actions/upload-artifact@v4
         with:
           name: qrdrop-v2-web
           path: v2/crates/qrdrop-web/bundle/
           if-no-files-found: error
+
+  desktop:
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: v2/crates/qrdrop-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qrdrop-v2-web
+          path: v2/crates/qrdrop-web/bundle
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libegl1-mesa-dev
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable generate-lockfile
+      - if: runner.os == 'Linux'
+        run: cat Cargo.lock
+      - run: cargo +stable build --locked --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-v2-desktop-${{ matrix.os }}
+          path: |
+            v2/crates/qrdrop-desktop/target/release/qrdrop-desktop
+            v2/crates/qrdrop-desktop/target/release/qrdrop-desktop.exe
+          if-no-files-found: error
+
+  desktop-lock:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: v2/crates/qrdrop-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable generate-lockfile
+      - run: cat Cargo.lock
