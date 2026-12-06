@@ -99,3 +99,25 @@ CI 47514506006 hoàn thành kiểm tra bộ nhận, Chromium và đóng gói tr�
 - [Windows x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930224466)
 - [macOS Apple Silicon](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930243935)
 - [Ubuntu x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930088153)
+
+### Đọc chunk theo khối 512 KiB
+
+CI 47610037373 chạy đủ 39 ca trên commit `c4275625aa73`. Bảng dưới đây dùng cùng runner TCP loopback. V2 truyền bằng chunk 2 MiB, tối đa 4 tác vụ. Cột xác minh và lưu là một phần của tổng thời gian V2.
+
+| Dữ liệu | V1 tổng (giây) | V2 tổng (giây) | V2 xác minh và lưu (giây) |
+|---|---:|---:|---:|
+| 10 MiB | 0,044 | 0,048 | 0,016 |
+| 100 MiB | 0,310 | 0,373 | 0,136 |
+| 1 GiB | 5,498 | 9,029 | 5,027 |
+| 5 GiB | 29,875 | 49,693 | 24,458 |
+| 100 tệp 4 KiB | 2,191 | 0,145 | 0,045 |
+| 1.000 tệp 4 KiB | 24,286 | 1,380 | 0,607 |
+| 4 tệp 100 MiB | 1,158 | 3,615 | 1,879 |
+
+V2 mất 25,234 giây tải lên ở ca 5 GiB. Lượt đo theo giai đoạn trước đó dùng runner khác, nên số liệu chưa xác định được mức cải thiện riêng của thay đổi này. Khoảng chờ polling của V1 vẫn ảnh hưởng tới các ca nhiều tệp nhỏ. Chưa đổi cấu hình chunk mặc định. [Báo cáo 39 ca và tài nguyên tiến trình](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037373/artifacts/15971505539)
+
+CI 47610037388 đã qua cả mười job, gồm kiểm thử bộ nhận, trình duyệt và đóng gói. Ba bộ cài thử dưới đây chứa thay đổi ở commit `c4275625aa73`. [Kết quả CI](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388)
+
+- [Windows x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15971017319)
+- [macOS Apple Silicon](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15970284015)
+- [Ubuntu x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15970554899)

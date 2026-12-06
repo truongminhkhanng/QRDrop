@@ -31,4 +31,4 @@ Nguồn tham khảo do người dùng cung cấp gồm [LocalSend Core](https://
 
 ## Tiếp tục ngày 2026-12-06
 
-CI 47514506006 đã thành công. Tài liệu phiên có liên kết ba bộ cài thử và bảng phân tách thời gian tải lên, xác minh và lưu. Bộ nhận LAN đọc các chunk hoàn chỉnh bằng khối tối đa 512 KiB qua đường nội bộ, dựa trên trạng thái do Tus lưu. Đường đọc này dựa vào định dạng khóa của phiên bản Tus-RS đã ghim; kiểm tra lại khi cập nhật upstream. Cần chạy lại benchmark và nghiệm thu mạng LAN trên iOS/Android và máy tính thật. Chưa phát hành V2 ổn định.
+CI 47514506006 đã thành công. Tài liệu phiên có liên kết ba bộ cài thử và bảng phân tách thời gian tải lên, xác minh và lưu. Bộ nhận LAN đọc các chunk hoàn chỉnh bằng khối tối đa 512 KiB qua đường nội bộ, dựa trên trạng thái do Tus lưu. Đường đọc này dựa vào định dạng khóa của phiên bản Tus-RS đã ghim; kiểm tra lại khi cập nhật upstream. Build 47610037388 và benchmark 47610037373 đã qua. Bộ cài thử mới và số liệu nằm trong tài liệu phiên. Cần nghiệm thu mạng LAN trên iOS/Android và máy tính thật. Chưa phát hành V2 ổn định.
