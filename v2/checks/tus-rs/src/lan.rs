@@ -41,6 +41,14 @@ pub const STAGING_SESSION_PREFIX: &str = "qrdrop-session-";
 
 const REQUEST_ID: u64 = 1;
 const JOIN_TTL: Duration = Duration::from_secs(120);
+const DEVICE_SESSION_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const PREPARATION_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+const RECEIVE_LIMITS: ManifestLimits = ManifestLimits {
+    files: 1_000,
+    bytes_per_file: 32 * 1024 * 1024 * 1024,
+    bytes_per_transfer: 64 * 1024 * 1024 * 1024,
+    path_bytes: 1024,
+};
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct LanReceiver {
@@ -54,6 +62,7 @@ pub(crate) struct LanState {
     origin: String,
     started: Instant,
     loopback: bool,
+    allow_direct_join: bool,
     receiving: bool,
     closing: AtomicBool,
     pub(crate) cancellation: watch::Sender<bool>,
@@ -62,6 +71,7 @@ pub(crate) struct LanState {
     requests: Semaphore,
     receiver: Arc<Receiver>,
     pairing: Mutex<Pairing>,
+    approved_device: std::sync::OnceLock<DeviceJoin>,
     output: Option<Output>,
     uploads: Router,
     _staging: tempfile::TempDir,
@@ -96,17 +106,49 @@ struct NearbyRequest {
 
 enum Pairing {
     Open([u8; GRANT_BYTES]),
+    DevicePending(DeviceJoin),
+    DeviceApproved { last: Option<RetiredBatch> },
     Pending {
         ticket: [u8; GRANT_BYTES],
         expires: Instant,
-        files: Vec<Offer>,
+        manifest: Manifest,
+        needs_hashes: bool,
+    },
+    Preparing {
+        ticket: [u8; GRANT_BYTES],
+        expires: Instant,
+        manifest: Manifest,
     },
     Approved {
         ticket: [u8; GRANT_BYTES],
         grant: String,
+        prepared: bool,
     },
     Cancelled([u8; GRANT_BYTES]),
     Closed,
+}
+
+struct RetiredBatch {
+    ticket: [u8; GRANT_BYTES],
+    completed: bool,
+}
+
+struct DeviceJoin {
+    ticket: [u8; GRANT_BYTES],
+    peer: IpAddr,
+    code: u16,
+    expires: Instant,
+}
+
+#[derive(Serialize)]
+struct DeviceTicket {
+    ticket: String,
+    code: String,
+}
+
+pub enum DeviceApproval {
+    Pending { peer: IpAddr, code: String, time_left: Duration },
+    Approved,
 }
 
 #[derive(Clone, Deserialize)]
@@ -114,7 +156,7 @@ enum Pairing {
 struct Offer {
     path: String,
     bytes: u64,
-    sha256: [u8; 32],
+    sha256: Option<[u8; 32]>,
 }
 
 #[derive(Serialize)]
@@ -220,6 +262,7 @@ impl LanReceiver {
             origin: format!("http://{address}"),
             started: Instant::now(),
             loopback,
+            allow_direct_join: cfg!(test) && loopback && web.is_none(),
             receiving,
             closing: AtomicBool::new(false),
             cancellation: watch::channel(false).0,
@@ -228,15 +271,20 @@ impl LanReceiver {
             requests: Semaphore::new(24),
             receiver,
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
+            approved_device: std::sync::OnceLock::new(),
             output,
             uploads: staged_reads,
             _staging: staging,
             receive_staging,
         });
         let mut app = Router::new()
+            .route("/api/pair", post(pair_device))
+            .route("/api/pair/status", get(device_status))
             .route("/api/join", post(join))
             .route("/api/status", get(status))
+            .route("/api/prepare", post(prepare_receive))
             .route("/api/cancel", post(cancel_receive))
+            .route("/api/complete", post(complete_receive))
             .route("/api/share", get(download::listing))
             .route("/api/share/request", post(request_share))
             .route("/api/share/access", get(share_access))
@@ -276,14 +324,50 @@ impl LanReceiver {
 
     pub async fn pending(&self) -> Option<PendingManifest> {
         let pairing = self.state.pairing.lock().await;
-        let Pairing::Pending { files, expires, .. } = &*pairing else {
+        let Pairing::Pending { manifest, expires, .. } = &*pairing else {
             return None;
         };
         let time_left = expires.checked_duration_since(Instant::now())?;
         Some(PendingManifest {
-            files: files.iter().map(|file| (file.path.clone(), file.bytes)).collect(),
+            files: manifest.files().iter().map(|file| (file.path.clone(), file.bytes)).collect(),
             time_left,
         })
+    }
+
+    pub async fn device_approval(&self) -> Option<DeviceApproval> {
+        let pairing = self.state.pairing.lock().await;
+        match &*pairing {
+            Pairing::DevicePending(device) => Some(DeviceApproval::Pending {
+                peer: device.peer,
+                code: format!("{:04}", device.code),
+                time_left: device.expires.checked_duration_since(Instant::now())?,
+            }),
+            Pairing::DeviceApproved { .. } => Some(DeviceApproval::Approved),
+            _ => None,
+        }
+    }
+
+    pub async fn decide_device(&self, accept: bool) -> bool {
+        let mut pairing = self.state.pairing.lock().await;
+        let Pairing::DevicePending(device) = &*pairing else { return false };
+        let now = Instant::now();
+        if now >= device.expires {
+            return false;
+        }
+        if accept {
+            if self.state.approved_device.set(DeviceJoin {
+                ticket: device.ticket,
+                peer: device.peer,
+                code: device.code,
+                expires: now + DEVICE_SESSION_TIMEOUT,
+            }).is_err() {
+                return false;
+            }
+            *pairing = Pairing::DeviceApproved { last: None };
+        } else {
+            *pairing = Pairing::Cancelled(device.ticket);
+        }
+        true
     }
 
     /// Rotate an unused, expired or cancelled receive QR. Active shares keep
@@ -293,11 +377,15 @@ impl LanReceiver {
             return false;
         }
         let pairing = self.state.pairing.lock().await;
+        if self.state.approved_device.get().is_some_and(|device| Instant::now() >= device.expires) {
+            return true;
+        }
         match &*pairing {
             Pairing::Open(_) => self.state.started.elapsed() >= JOIN_TTL,
-            Pairing::Pending { expires, .. } => Instant::now() >= *expires,
+            Pairing::DevicePending(device) => Instant::now() >= device.expires,
+            Pairing::Pending { expires, .. } | Pairing::Preparing { expires, .. } => Instant::now() >= *expires,
             Pairing::Cancelled(_) => true,
-            Pairing::Approved { .. } | Pairing::Closed => false,
+            Pairing::Approved { .. } | Pairing::DeviceApproved { .. } | Pairing::Closed => false,
         }
     }
 
@@ -318,13 +406,27 @@ impl LanReceiver {
     /// This method is available to the native desktop only.
     pub async fn approve(&self) -> io::Result<()> {
         let mut pairing = self.state.pairing.lock().await;
-        let Pairing::Pending { ticket, .. } = &*pairing else {
+        let Pairing::Pending { expires, .. } = &*pairing else {
             return Err(io::Error::new(io::ErrorKind::NotFound, "no pending request"));
         };
-        let ticket = *ticket;
-        let grant = self.state.receiver.approve(REQUEST_ID, self.state.started.elapsed())
-            .await.map_err(|_| io::Error::new(io::ErrorKind::PermissionDenied, "approval has expired"))?;
-        *pairing = Pairing::Approved { ticket, grant };
+        let now = Instant::now();
+        if now >= *expires {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "approval has expired"));
+        }
+        let Pairing::Pending { ticket, manifest, needs_hashes, .. } =
+            std::mem::replace(&mut *pairing, Pairing::Closed) else { unreachable!() };
+        if needs_hashes {
+            *pairing = Pairing::Preparing { ticket, expires: now + PREPARATION_TIMEOUT, manifest };
+        } else {
+            match approve_manifest(&self.state, manifest).await {
+                Ok(grant) => *pairing = Pairing::Approved { ticket, grant, prepared: false },
+                Err(error) => {
+                    self.state.receiver.revoke().await;
+                    *pairing = Pairing::Cancelled(ticket);
+                    return Err(error);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -332,6 +434,16 @@ impl LanReceiver {
         match self.state.output.as_ref() {
             Some(output) => output.count.load(Ordering::Acquire),
             None => 0,
+        }
+    }
+
+    pub async fn active_batch_size(&self) -> Option<usize> {
+        let pairing = self.state.pairing.lock().await;
+        match &*pairing {
+            Pairing::Preparing { manifest, .. } => Some(manifest.files().len()),
+            Pairing::Approved { .. } => self.state.receiver.state.read().await.approval
+                .approved(REQUEST_ID).map(|manifest| manifest.files().len()),
+            _ => None,
         }
     }
 
@@ -458,6 +570,17 @@ async fn lan_only(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let path = request.uri().path();
+    let receive_only = matches!(path, "/api/join" | "/api/status" | "/api/prepare" | "/api/cancel" | "/api/complete" | "/files")
+        || path.starts_with("/files/") || path.starts_with("/api/finish/");
+    if receive_only && let Some(device) = state.approved_device.get() {
+        if device.peer != peer.ip() {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if Instant::now() >= device.expires {
+            return StatusCode::GONE.into_response();
+        }
+    }
     let Ok(_slot) = state.requests.try_acquire() else {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
@@ -481,8 +604,64 @@ async fn lan_only(
     response
 }
 
+async fn pair_device(
+    State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    if !state.receiving {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut pairing = state.pairing.lock().await;
+    let now = Instant::now();
+    if !matches!(&*pairing, Pairing::Open(secret) if bool::from(secret.ct_eq(&presented)))
+        || now.duration_since(state.started) >= JOIN_TTL
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let (Ok(ticket), Ok(code_entropy)) = (random_secret(), random_secret()) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let code = u16::from_be_bytes([code_entropy[0], code_entropy[1]]) % 10_000;
+    *pairing = Pairing::DevicePending(DeviceJoin {
+        ticket, peer: peer.ip(), code, expires: now + APPROVAL_TIMEOUT,
+    });
+    (StatusCode::CREATED, Json(DeviceTicket {
+        ticket: secret_text(&ticket), code: format!("{code:04}"),
+    })).into_response()
+}
+
+async fn device_status(
+    State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+) -> StatusCode {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED;
+    };
+    let pairing = state.pairing.lock().await;
+    let (device, status) = match &*pairing {
+        Pairing::DevicePending(device) => (device, StatusCode::ACCEPTED),
+        _ => match state.approved_device.get() {
+            Some(device) => (device, StatusCode::NO_CONTENT),
+            None => return StatusCode::UNAUTHORIZED,
+        },
+    };
+    if device.peer != peer.ip() || !bool::from(device.ticket.ct_eq(&presented)) {
+        StatusCode::UNAUTHORIZED
+    } else if Instant::now() >= device.expires {
+        StatusCode::GONE
+    } else {
+        status
+    }
+}
+
 async fn join(
     State(state): State<Arc<LanState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: axum::http::HeaderMap,
     Json(files): Json<Vec<Offer>>,
 ) -> Response {
@@ -493,25 +672,30 @@ async fn join(
         return StatusCode::UNAUTHORIZED.into_response();
     };
     let mut pairing = state.pairing.lock().await;
-    let Pairing::Open(secret) = &*pairing else {
-        return StatusCode::UNAUTHORIZED.into_response();
-    };
     let now = Instant::now();
-    if now.duration_since(state.started) >= JOIN_TTL || !bool::from(secret.ct_eq(&presented)) {
+    let device_authorized = state.approved_device.get().is_some_and(|device| {
+        device.peer == peer.ip() && now < device.expires && bool::from(device.ticket.ct_eq(&presented))
+    });
+    let fixture_authorized = state.allow_direct_join
+        && now.duration_since(state.started) < JOIN_TTL
+        && matches!(&*pairing, Pairing::Open(secret) if bool::from(secret.ct_eq(&presented)));
+    if !device_authorized && !fixture_authorized {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if device_authorized && !matches!(&*pairing, Pairing::DeviceApproved { .. }) {
+        return StatusCode::CONFLICT.into_response();
+    }
+    let needs_hashes = files.iter().all(|file| file.sha256.is_none());
+    if !needs_hashes && files.iter().any(|file| file.sha256.is_none()) {
+        return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+    }
     let manifest = Manifest::validate(
-        files.iter().map(|file| FileOffer {
-            path: file.path.clone(),
+        files.into_iter().map(|file| FileOffer {
+            path: file.path,
             bytes: file.bytes,
-            sha256: file.sha256,
+            sha256: file.sha256.unwrap_or_default(),
         }).collect(),
-        ManifestLimits {
-            files: 1_000,
-            bytes_per_file: 32 * 1024 * 1024 * 1024,
-            bytes_per_transfer: 64 * 1024 * 1024 * 1024,
-            path_bytes: 1024,
-        },
+        RECEIVE_LIMITS,
     );
     let Ok(manifest) = manifest else {
         return StatusCode::UNPROCESSABLE_ENTITY.into_response();
@@ -519,10 +703,22 @@ async fn join(
     let Ok(ticket) = random_secret() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    if state.receiver.submit(REQUEST_ID, now.duration_since(state.started), manifest).await.is_err() {
-        return StatusCode::CONFLICT.into_response();
+    if matches!(&*pairing, Pairing::DeviceApproved { last: Some(_) }) {
+        if clear_receive_batch(&state.receive_staging).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        state.receiver.reset_batch().await;
     }
-    *pairing = Pairing::Pending { ticket, expires: now + APPROVAL_TIMEOUT, files };
+    if fixture_authorized {
+        *pairing = Pairing::Pending { ticket, expires: now + APPROVAL_TIMEOUT, manifest, needs_hashes };
+    } else if needs_hashes {
+        *pairing = Pairing::Preparing { ticket, expires: now + PREPARATION_TIMEOUT, manifest };
+    } else {
+        let Ok(grant) = approve_manifest(&state, manifest).await else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        *pairing = Pairing::Approved { ticket, grant, prepared: false };
+    }
     (StatusCode::CREATED, Json(Joined { ticket: secret_text(&ticket), chunk_bytes: state.receiver.chunk_bytes.get(), parallel_chunks: state.receiver.parallel_chunks })).into_response()
 }
 
@@ -535,6 +731,9 @@ async fn status(
     };
     let pairing = state.pairing.lock().await;
     match &*pairing {
+        Pairing::DeviceApproved { last: Some(batch) } if bool::from(batch.ticket.ct_eq(&presented)) => {
+            if batch.completed { StatusCode::ALREADY_REPORTED } else { StatusCode::GONE }.into_response()
+        }
         Pairing::Pending { ticket, expires, .. } if bool::from(ticket.ct_eq(&presented)) => {
             if Instant::now() < *expires {
                 StatusCode::ACCEPTED.into_response()
@@ -545,8 +744,68 @@ async fn status(
         Pairing::Cancelled(ticket) if bool::from(ticket.ct_eq(&presented)) => {
             StatusCode::GONE.into_response()
         }
-        Pairing::Approved { ticket, grant } if bool::from(ticket.ct_eq(&presented)) => {
-            Json(TransferGrant { grant }).into_response()
+        Pairing::Preparing { ticket, expires, .. } if bool::from(ticket.ct_eq(&presented)) => {
+            if Instant::now() < *expires { StatusCode::NO_CONTENT } else { StatusCode::GONE }.into_response()
+        }
+        Pairing::Approved { ticket, grant, prepared } if bool::from(ticket.ct_eq(&presented)) => {
+            if *prepared {
+                StatusCode::NO_CONTENT.into_response()
+            } else {
+                Json(TransferGrant { grant }).into_response()
+            }
+        }
+        _ => StatusCode::UNAUTHORIZED.into_response(),
+    }
+}
+
+async fn approve_manifest(state: &LanState, manifest: Manifest) -> io::Result<String> {
+    let now = state.started.elapsed();
+    state.receiver.authorize_manifest(REQUEST_ID, now, manifest).await
+        .map_err(|_| io::Error::other("could not issue upload grant"))
+}
+
+async fn prepare_receive(
+    State(state): State<Arc<LanState>>,
+    headers: axum::http::HeaderMap,
+    Json(hashes): Json<Vec<[u8; 32]>>,
+) -> Response {
+    let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let mut pairing = state.pairing.lock().await;
+    match &*pairing {
+        Pairing::Preparing { ticket, expires, manifest } if bool::from(ticket.ct_eq(&presented)) => {
+            if Instant::now() >= *expires {
+                return StatusCode::GONE.into_response();
+            }
+            if hashes.len() != manifest.files().len() {
+                return StatusCode::UNPROCESSABLE_ENTITY.into_response();
+            }
+            // The batch registration fixes paths and sizes. Preparation only fills in hashes.
+            let manifest = Manifest::validate(
+                manifest.files().iter().zip(hashes).map(|(file, sha256)| FileOffer {
+                    path: file.path.clone(), bytes: file.bytes, sha256,
+                }).collect(),
+                RECEIVE_LIMITS,
+            ).expect("validated paths and sizes are unchanged");
+            let Ok(grant) = approve_manifest(&state, manifest).await else {
+                state.receiver.revoke().await;
+                *pairing = Pairing::Cancelled(presented);
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            let response = Json(TransferGrant { grant: &grant }).into_response();
+            *pairing = Pairing::Approved { ticket: presented, grant, prepared: true };
+            response
+        }
+        Pairing::Approved { ticket, grant, prepared: true } if bool::from(ticket.ct_eq(&presented)) => {
+            let session = state.receiver.state.read().await;
+            let matches = session.approval.approved(REQUEST_ID)
+                .is_some_and(|manifest| manifest.files().iter().map(|file| file.sha256).eq(hashes));
+            if matches {
+                Json(TransferGrant { grant }).into_response()
+            } else {
+                StatusCode::CONFLICT.into_response()
+            }
         }
         _ => StatusCode::UNAUTHORIZED.into_response(),
     }
@@ -597,29 +856,69 @@ async fn share_access(
     Json(TransferGrant { grant: &grant }).into_response()
 }
 
-async fn cancel_receive(
-    State(state): State<Arc<LanState>>,
-    headers: axum::http::HeaderMap,
-) -> Response {
+async fn cancel_receive(State(state): State<Arc<LanState>>, headers: axum::http::HeaderMap) -> StatusCode {
+    end_receive_batch(&state, &headers, false).await
+}
+
+async fn complete_receive(State(state): State<Arc<LanState>>, headers: axum::http::HeaderMap) -> StatusCode {
+    end_receive_batch(&state, &headers, true).await
+}
+
+async fn end_receive_batch(state: &LanState, headers: &axum::http::HeaderMap, completed: bool) -> StatusCode {
     let Some(presented) = headers.get(AUTHORIZATION).and_then(decode_bearer) else {
-        return StatusCode::UNAUTHORIZED.into_response();
+        return StatusCode::UNAUTHORIZED;
     };
     let mut pairing = state.pairing.lock().await;
     match &*pairing {
-        Pairing::Pending { ticket, .. } | Pairing::Approved { ticket, .. }
-            if bool::from(ticket.ct_eq(&presented)) =>
-        {
-            state.receiver.revoke().await;
-            *pairing = Pairing::Cancelled(presented);
+        Pairing::Pending { ticket, .. } | Pairing::Preparing { ticket, .. } | Pairing::Approved { ticket, .. }
+            if bool::from(ticket.ct_eq(&presented)) => {}
+        Pairing::DeviceApproved { last: Some(last) } if bool::from(last.ticket.ct_eq(&presented)) => {
+            return if !completed || last.completed { StatusCode::NO_CONTENT } else { StatusCode::GONE };
         }
-        Pairing::Cancelled(ticket) if bool::from(ticket.ct_eq(&presented)) => {}
-        _ => return StatusCode::UNAUTHORIZED.into_response(),
+        Pairing::Cancelled(ticket) if !completed && bool::from(ticket.ct_eq(&presented)) => {
+            return StatusCode::NO_CONTENT;
+        }
+        _ => return StatusCode::UNAUTHORIZED,
     }
-    match tokio::fs::remove_dir_all(&state.receive_staging).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => StatusCode::NO_CONTENT.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+
+    let mut saved = match &state.output {
+        Some(output) => Some(output.saved.lock().await),
+        None => None,
+    };
+    if completed {
+        let session = state.receiver.state.read().await;
+        let expected = session.approval.approved(REQUEST_ID).map(|manifest| manifest.files().len());
+        if !saved.as_ref().zip(expected).is_some_and(|(saved, expected)| saved.len() == expected) {
+            return StatusCode::CONFLICT;
+        }
     }
+    state.receiver.revoke().await;
+    *pairing = if state.approved_device.get().is_some() {
+        Pairing::DeviceApproved { last: Some(RetiredBatch { ticket: presented, completed }) }
+    } else {
+        Pairing::Cancelled(presented)
+    };
+    if let Some(saved) = saved.as_mut() {
+        saved.clear();
+    }
+    if let Some(output) = &state.output {
+        output.count.store(0, Ordering::Release);
+    }
+    // The grant is already revoked. A later join retries any interrupted cleanup.
+    let _ = clear_receive_batch(&state.receive_staging).await;
+    StatusCode::NO_CONTENT
+}
+
+// Keep the directory handles used by staged reads. Clean their contents only
+// after the former grant has been revoked and admitted requests have drained.
+async fn clear_receive_batch(staging: &Path) -> io::Result<()> {
+    for name in ["storage", "state", "locks"] {
+        let mut entries = tokio::fs::read_dir(staging.join(name)).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            tokio::fs::remove_file(entry.path()).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn finish(
@@ -630,6 +929,7 @@ async fn finish(
     let Some(output) = &state.output else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let mut saved = output.saved.lock().await;
     if !state.receiver.authorized(headers.get(AUTHORIZATION)).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -637,7 +937,6 @@ async fn finish(
         return StatusCode::NOT_FOUND.into_response();
     };
 
-    let mut saved = output.saved.lock().await;
     if saved.contains(&file) {
         return StatusCode::NO_CONTENT.into_response();
     }
@@ -819,6 +1118,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn metadata_approval_gates_and_pins_prepared_hashes() {
+        let root = tempfile::tempdir().unwrap();
+        let server = LanReceiver::bind(
+            Ipv4Addr::LOCALHOST, root.path(), true, None, Some(root.path()), true,
+        ).await.unwrap();
+        let address = server.address();
+        let qr = server.qr_url().await.unwrap();
+        let join_auth = format!("Bearer {}", qr.split_once("#join=").unwrap().1);
+        let joined = http(address, "POST", "/api/join", &[
+            ("Authorization", &join_auth), ("Content-Type", "application/json"),
+        ], br#"[{"path":"photo.dng","bytes":8}]"#).await;
+        assert!(joined.starts_with("HTTP/1.1 201"));
+        assert_eq!(server.pending().await.unwrap().files, [("photo.dng".into(), 8)]);
+        let auth = format!("Bearer {}", response_body(&joined)["ticket"].as_str().unwrap());
+        let headers = [("Authorization", auth.as_str()), ("Content-Type", "application/json")];
+        let sha256: [u8; 32] = Sha256::digest(b"original").into();
+        let hashes = serde_json::to_vec(&[sha256]).unwrap();
+
+        let before_approval = http(address, "POST", "/api/prepare", &headers, &hashes).await;
+        assert!(before_approval.starts_with("HTTP/1.1 401"));
+        server.approve().await.unwrap();
+        let status = http(address, "GET", "/api/status", &headers, b"").await;
+        assert!(status.starts_with("HTTP/1.1 204"));
+        assert!(server.receive_progress().await.is_none());
+        let wrong_count = http(address, "POST", "/api/prepare", &headers, b"[]").await;
+        assert!(wrong_count.starts_with("HTTP/1.1 422"));
+        let prepared = http(address, "POST", "/api/prepare", &headers, &hashes).await;
+        assert!(prepared.starts_with("HTTP/1.1 200"));
+        let retry = http(address, "POST", "/api/prepare", &headers, &hashes).await;
+        assert_eq!(response_body(&prepared), response_body(&retry));
+        let different = serde_json::to_vec(&[[0_u8; 32]]).unwrap();
+        let conflict = http(address, "POST", "/api/prepare", &headers, &different).await;
+        assert!(conflict.starts_with("HTTP/1.1 409"));
+        assert_eq!(server.receive_progress().await, Some((0, 8)));
+        assert!(!root.path().join("photo.dng").exists());
+        server.disable().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn device_rejection_or_expiry_requires_a_new_qr() {
+        for expired in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let server = LanReceiver::bind(
+                Ipv4Addr::LOCALHOST, root.path(), true, None, None, true,
+            ).await.unwrap();
+            let address = server.address();
+            let qr = server.qr_url().await.unwrap();
+            let auth = format!("Bearer {}", qr.split_once("#join=").unwrap().1);
+            let pair = http(address, "POST", "/api/pair", &[("Authorization", &auth)], b"").await;
+            assert!(pair.starts_with("HTTP/1.1 201"));
+            let ticket = format!("Bearer {}", response_body(&pair)["ticket"].as_str().unwrap());
+            let status = http(address, "GET", "/api/pair/status", &[("Authorization", &ticket)], b"").await;
+            assert!(status.starts_with("HTTP/1.1 202"));
+            if expired {
+                let mut pairing = server.state.pairing.lock().await;
+                let Pairing::DevicePending(device) = &mut *pairing else { panic!("missing device request") };
+                device.expires = Instant::now();
+            } else {
+                assert!(server.decide_device(false).await);
+            }
+            assert!(!server.decide_device(true).await);
+            assert!(server.should_renew_receive().await);
+            let join = http(address, "POST", "/api/join", &[
+                ("Authorization", &ticket), ("Content-Type", "application/json"),
+            ], br#"[{"path":"photo.dng","bytes":8}]"#).await;
+            assert!(join.starts_with("HTTP/1.1 401"));
+            assert!(server.pending().await.is_none());
+            server.disable().await.unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn receiver_pairs_transfers_and_disables_over_actual_tcp() {
         let root = tempfile::tempdir().unwrap();
         let server = LanReceiver::bind(
@@ -845,19 +1216,29 @@ mod tests {
             ("Authorization", join_auth.as_str()),
             ("Content-Type", "application/json"),
         ];
-        let joined = http(address, "POST", "/api/join", &join_headers, &manifest).await;
+        let bypass = http(address, "POST", "/api/join", &join_headers, &manifest).await;
+        assert!(bypass.starts_with("HTTP/1.1 401"));
+        let pair = http(address, "POST", "/api/pair", &join_headers, b"").await;
+        assert!(pair.starts_with("HTTP/1.1 201"));
+        assert!(http(address, "POST", "/api/pair", &join_headers, b"").await.starts_with("HTTP/1.1 401"));
+        let device_auth = format!("Bearer {}", response_body(&pair)["ticket"].as_str().unwrap());
+        let device_headers = [
+            ("Authorization", device_auth.as_str()),
+            ("Content-Type", "application/json"),
+        ];
+        let before_approval = http(address, "POST", "/api/join", &device_headers, &manifest).await;
+        assert!(before_approval.starts_with("HTTP/1.1 401"));
+        assert!(server.pending().await.is_none());
+        assert!(server.decide_device(true).await);
+        let joined = http(address, "POST", "/api/join", &device_headers, &manifest).await;
         assert!(joined.starts_with("HTTP/1.1 201"));
         let response = response_body(&joined);
         let ticket_auth = format!("Bearer {}", response["ticket"].as_str().unwrap());
-        let replay = http(address, "POST", "/api/join", &join_headers, &manifest).await;
-        assert!(replay.starts_with("HTTP/1.1 401"));
+        let replay = http(address, "POST", "/api/join", &device_headers, &manifest).await;
+        assert!(replay.starts_with("HTTP/1.1 409"));
         assert!(server.qr_url().await.is_none());
         let status_headers = [("Authorization", ticket_auth.as_str())];
-        let status = http(address, "GET", "/api/status", &status_headers, b"").await;
-        assert!(status.starts_with("HTTP/1.1 202"));
-        assert_eq!(server.pending().await.unwrap().files, [("Album/original.dng".into(), 8)]);
-        server.approve().await.unwrap();
-
+        assert_eq!(server.active_batch_size().await, Some(1));
         let status = http(address, "GET", "/api/status", &status_headers, b"").await;
         let response = response_body(&status);
         let upload_auth = format!("Bearer {}", response["grant"].as_str().unwrap());
@@ -917,9 +1298,12 @@ mod tests {
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         let denied = http(address, "POST", "/api/cancel", &[("Authorization", &join_auth)], b"").await;
         assert!(denied.starts_with("HTTP/1.1 401"));
-        let cancelled = http(address, "POST", "/api/cancel", &status_headers, b"").await;
-        assert!(cancelled.starts_with("HTTP/1.1 204"));
-        assert!(!server.state.receive_staging.exists());
+        for _ in 0..2 {
+            let completed = http(address, "POST", "/api/complete", &status_headers, b"").await;
+            assert!(completed.starts_with("HTTP/1.1 204"));
+        }
+        let retired = http(address, "GET", "/api/status", &status_headers, b"").await;
+        assert!(retired.starts_with("HTTP/1.1 208"));
         let revoked = http(address, "HEAD", path, &[("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0")], b"").await;
         assert!(revoked.starts_with("HTTP/1.1 401"));
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");

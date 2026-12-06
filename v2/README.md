@@ -2,9 +2,9 @@
 
 **English** · [Tiếng Việt](#tiếng-việt)
 
-QRDrop V2 lets a phone send files to a computer through its browser on the local network. The computer must enable receiving and approve the file list before an upload can start. QRDrop checks file integrity before saving. Existing files are preserved.
+QRDrop V2 lets a phone send files to a computer through its browser on the local network. Enable receiving and approve the device on the computer. The approved device can send multiple batches in the same session. QRDrop checks file integrity before saving and preserves existing files.
 
-**Development status.** The native desktop app and Rust WebAssembly page are in development. V2 has no public installer yet. For the released app, see [QRDrop 1.0.0](../README.md).
+**Preview.** QRDrop V2 is in development. Download test installers from [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). For the stable V1 app, see [QRDrop 1.0.0](../README.md).
 
 ## Local network and file quality
 
@@ -35,9 +35,11 @@ wasm-bindgen --target web --out-dir v2/crates/qrdrop-web/bundle \
 cargo build --locked --release --manifest-path v2/crates/qrdrop-desktop/Cargo.toml
 ```
 
-Open the development binary and choose a LAN address. QRDrop uses the system Downloads folder when available. In **Cài đặt** (Settings), select **Đổi thư mục mặc định** (Change default folder) to remember a different location, or **Chọn thư mục cho phiên này** (Choose folder for this session) for a one-time change. Then select **Bật nhận tệp** (Enable receiving). Scan the QR code and select the files to send. Review the file list on the computer and select **Cho phép** (Allow).
+Open the development binary and choose a LAN address. QRDrop uses the system Downloads folder when available. In **Cài đặt** (Settings), select **Đổi thư mục mặc định** (Change default folder) to remember a different location, or **Chọn thư mục cho phiên này** (Choose folder for this session) for a one-time change. Select **Bật nhận tệp** (Enable receiving) and open the QR link on your phone. Compare the four-digit code on both screens and select **Cho phép kết nối** (Allow connection) on the computer. On the phone, select files and tap **Gửi tệp** (Send files). When a batch finishes, you can select more files on the same page. The session expires 30 minutes after device approval.
 
-From the main screen, select **Chọn tệp để gửi** (Choose files to send), then scan the new QR code and choose a file to download. Keep QRDrop open on the computer until the download completes. To send to another computer, select **Sao chép liên kết gửi** (Copy share link), then open it under **Nhận từ liên kết chia sẻ** (Receive from a share link) in QRDrop on the receiving computer.
+To let another device send you files, enable receiving and select **Sao chép liên kết nhận tệp** (Copy receive link). Open it in a browser on the sending device and approve the device on your computer.
+
+To send files, select **Chọn tệp để gửi** (Choose files to send), then select **Sao chép liên kết tải tệp** (Copy download link) under **Tệp đang chia sẻ** (Shared files). Open the link in a browser on a device on the same network, or paste it under **Nhận từ máy tính khác** (Receive from another computer) in QRDrop. Keep the sending app open until the download completes.
 
 The web job generates the browser bundle with the wasm-bindgen CLI version from the web lockfile. See [development sessions and dependency verification](../docs/QRDROP_V2_SESSIONS.md).
 
@@ -45,9 +47,9 @@ To verify installers and transfers on phones, follow the [physical device test g
 
 ## Tiếng Việt
 
-QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Trên máy tính, bật nhận tệp và duyệt danh sách trước khi gửi. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
+QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Bật nhận tệp và duyệt thiết bị trên máy tính. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
 
-**Tình trạng phát triển.** Ứng dụng nhận tệp trên máy tính và trang gửi WebAssembly đang được phát triển. V2 chưa có bộ cài phát hành. Nếu cần dùng ngay, xem [QRDrop 1.0.0](../README.vi.md).
+**Bản thử.** QRDrop V2 đang được phát triển. Tải bộ cài tại [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). Bản V1 ổn định có tại [QRDrop 1.0.0](../README.vi.md).
 
 ### Mạng nội bộ và chất lượng tệp
 
@@ -57,14 +59,19 @@ Chỉ sử dụng trên mạng bạn tin cậy. Bộ nhận đang dùng HTTP, n�
 
 - Trong **Cài đặt**, **Đổi thư mục mặc định** lưu lựa chọn cho những lần mở QRDrop sau. Khi chưa đặt, QRDrop dùng thư mục **Tải xuống** của hệ điều hành nếu có.
 - **Chọn thư mục cho phiên này** chỉ đổi nơi lưu của phiên nhận hiện tại. Tắt nhận tệp sẽ đưa lựa chọn về thư mục mặc định.
+- **Mở thư mục nhận** mở đúng nơi đang được chọn trên màn hình chính.
+
+Trong **Cài đặt → Kích thước cửa sổ**, chọn **Gọn**, **Vừa** hoặc **Rộng**. Mặc định là **Vừa**. QRDrop nhớ lựa chọn cho lần mở sau.
+
+### Gửi tệp từ điện thoại
+
+Bật nhận tệp trên máy tính, rồi mở liên kết từ mã QR trên điện thoại. Đối chiếu mã bốn chữ số trên hai màn hình và bấm **Cho phép kết nối** trên máy tính. Chọn tệp trên điện thoại rồi bấm **Gửi tệp**. Khi gửi xong, bạn có thể chọn tệp khác và gửi tiếp trên cùng trang. Phiên kéo dài 30 phút kể từ khi duyệt thiết bị.
+
+Để máy tính khác gửi tệp cho bạn, chọn **Sao chép liên kết nhận tệp** ngay dưới QR. Mở liên kết bằng trình duyệt trên máy gửi và duyệt kết nối trên máy nhận.
 
 ### Gửi tệp từ máy tính
 
-Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi** hoặc **Chọn thư mục để gửi**. Bạn cũng có thể kéo tệp hoặc thư mục vào cửa sổ. Có thể gửi khi nhận tệp đang tắt. Quét mã QR mới trên điện thoại, rồi chọn tệp cần tải xuống. Giữ QRDrop mở đến khi tải xong. Điện thoại tải từng tệp bằng trình duyệt. Khi nhận bằng QRDrop trên máy tính, ứng dụng giữ cấu trúc thư mục. Nếu gửi sang máy tính khác, chọn **Sao chép liên kết gửi**, rồi mở liên kết trong **Nhận từ liên kết chia sẻ** trên máy nhận.
-
-### Tệp đã nhận
-
-Mục **Đã nhận gần đây** trên màn hình chính hiển thị tối đa 20 tệp đã lưu thành công trên máy này. Danh sách được giữ lại khi mở lại QRDrop.
+Trên màn hình chính của QRDrop, chọn **Chọn tệp để gửi**, **Chọn thư mục để gửi** hoặc kéo tệp vào cửa sổ. Có thể gửi khi nhận tệp đang tắt. Khi mục **Tệp đang chia sẻ** xuất hiện, chọn **Sao chép liên kết tải tệp**. Mở liên kết bằng trình duyệt trên thiết bị cùng mạng hoặc dán vào mục **Nhận từ máy tính khác** trong QRDrop. Điện thoại cũng có thể quét mã QR chia sẻ. Giữ QRDrop mở trên máy gửi đến khi tải xong.
 
 ### Kiểm tra cập nhật
 

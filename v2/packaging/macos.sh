@@ -3,13 +3,18 @@ set -euo pipefail
 binary=$1
 dist=$2
 version=$3
+packaging_dir="$(dirname "${BASH_SOURCE[0]}")"
+font_license="$packaging_dir/../crates/qrdrop-desktop/assets/NotoSans-OFL.txt"
+icon="$packaging_dir/../crates/qrdrop-desktop/assets/icon.icns"
 bundle_version=${version%%[-+]*}
 mkdir -p "$dist"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 app="$root/QRDrop V2.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 0755 "$binary" "$app/Contents/MacOS/QRDrop"
+install -m 0644 "$font_license" "$app/Contents/Resources/NotoSans-OFL.txt"
+install -m 0644 "$icon" "$app/Contents/Resources/icon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -19,6 +24,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>QRDrop V2</string>
   <key>CFBundleIdentifier</key><string>com.qrdrop.app.v2</string>
   <key>CFBundleExecutable</key><string>QRDrop</string>
+  <key>CFBundleIconFile</key><string>icon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$bundle_version</string>
   <key>CFBundleVersion</key><string>$bundle_version</string>

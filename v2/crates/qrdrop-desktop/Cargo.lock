@@ -2684,12 +2684,15 @@ version = "2.0.0-alpha.0"
 
 [[package]]
 name = "qrdrop-desktop"
-version = "2.0.0-alpha.0"
+version = "2.0.0-alpha.1"
 dependencies = [
  "directories",
+ "dunce",
  "eframe",
  "if-addrs 0.14.0",
  "mdns-sd",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "qrcode",
  "qrdrop-tus-rs-check",
  "reqwest",
@@ -2699,6 +2702,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

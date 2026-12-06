@@ -22,7 +22,7 @@ mod lan;
 mod peer;
 mod publish;
 
-pub use lan::{LanReceiver, NearbyAccess, PendingManifest, STAGING_SESSION_PREFIX, SavedFile, WebAssets};
+pub use lan::{DeviceApproval, LanReceiver, NearbyAccess, PendingManifest, STAGING_SESSION_PREFIX, SavedFile, WebAssets};
 pub use peer::PeerShare;
 pub use publish::publish_verified;
 use publish::{Destination, publish_at};
@@ -136,6 +136,20 @@ impl Receiver {
         Ok(secret_text(&secret))
     }
 
+    async fn authorize_manifest(
+        &self,
+        request: u64,
+        now: Duration,
+        manifest: Manifest,
+    ) -> Result<String, GrantError> {
+        let secret = random_secret().map_err(GrantError::Randomness)?;
+        let mut state = self.state.write().await;
+        state.approval.submit(request, now, manifest).map_err(GrantError::Approval)?;
+        state.approval.approve(request, now).map_err(GrantError::Approval)?;
+        state.grant = Some((secret, request));
+        Ok(secret_text(&secret))
+    }
+
     async fn authorized(&self, header: Option<&HeaderValue>) -> bool {
         let Some(presented) = header.and_then(decode_bearer) else {
             return false;
@@ -227,6 +241,12 @@ impl Receiver {
         let mut state = self.state.write().await;
         state.approval.revoke();
         state.grant = None;
+        *self.uploads.lock().await = Uploads::default();
+    }
+
+    async fn reset_batch(&self) {
+        let mut state = self.state.write().await;
+        *state = Session::default();
         *self.uploads.lock().await = Uploads::default();
     }
 }

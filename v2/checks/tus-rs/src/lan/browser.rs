@@ -141,27 +141,47 @@ async fn wasm_browser_upload_and_download() {
     ).await.unwrap();
     let browser = Browser::start(&downloaded).await;
     browser.visit(&server.qr_url().await.unwrap()).await;
-    browser.wait_for("initialize upload page", "return !document.querySelector('#files').disabled").await;
-    browser.upload(&upload).await;
-
-    let until = Instant::now() + Duration::from_secs(15);
-    loop {
-        if let Some(pending) = server.pending().await {
-            assert_eq!(pending.files, [("fixture.dng".into(), data.len() as u64)]);
-            break;
-        }
-        assert!(Instant::now() < until, "browser did not request approval");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(!incoming.join("fixture.dng").exists());
-    browser.wait_for("remember pending transfer", "return document.querySelector('#status').textContent.startsWith('Đang chờ xác nhận')").await;
+    browser.wait_for("request device approval", "return document.querySelector('#status').textContent.startsWith('Mã kết nối:')").await;
+    assert_eq!(browser.script("return document.querySelector('#files').disabled").await, Value::Bool(true));
+    assert!(server.active_batch_size().await.is_none());
+    let Some(DeviceApproval::Pending { code, .. }) = server.device_approval().await else {
+        panic!("the desktop should display the device request");
+    };
+    assert!(browser.script("return document.querySelector('#status').textContent").await
+        .as_str().unwrap().contains(&code));
     browser.script("setTimeout(() => location.reload(), 0); return true").await;
-    browser.wait_for("restore pending transfer after reload", "return document.querySelector('#status').textContent.startsWith('Chọn lại đúng')").await;
+    browser.wait_for("restore device approval", "return document.querySelector('#status').textContent.startsWith('Mã kết nối:')").await;
+    assert!(server.decide_device(true).await);
+    browser.wait_for("initialize upload page", "return !document.querySelector('#files').disabled").await;
+    let watch_reads = "window.fileReads = 0; const read = Blob.prototype.arrayBuffer; \
+        Blob.prototype.arrayBuffer = function () { window.fileReads++; return read.call(this); };";
+    browser.script(watch_reads).await;
     browser.upload(&upload).await;
-    browser.wait_for("continue the original request", "return document.querySelector('#status').textContent.startsWith('Đang chờ xác nhận')").await;
-    server.approve().await.unwrap();
+    browser.wait_for("add file locally", "return !document.querySelector('#send').disabled").await;
+    assert!(server.active_batch_size().await.is_none());
+    assert_eq!(browser.script("return window.fileReads").await, json!(0));
+    browser.script("Blob.prototype.arrayBuffer = () => new Promise(() => {});").await;
+    browser.click("#send").await;
+    browser.wait_for("prepare immediately after send", "return document.querySelector('#status').textContent.startsWith('Đang chuẩn bị tệp')").await;
+    assert_eq!(server.active_batch_size().await, Some(1));
+    assert!(!incoming.join("fixture.dng").exists());
+
+    browser.script("setTimeout(() => location.reload(), 0); return true").await;
+    browser.wait_for("restore active transfer after reload", "return document.querySelector('#status').textContent.startsWith('Chọn lại đúng')").await;
+    browser.script(watch_reads).await;
+    browser.upload(&upload).await;
+    browser.click("#send").await;
     browser.wait_for("verify and save upload", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
+    assert_eq!(browser.script("return window.fileReads > 0").await, Value::Bool(true));
     assert_eq!(std::fs::read(incoming.join("fixture.dng")).unwrap(), data);
+
+    let second = workspace.path().join("second.dng");
+    std::fs::write(&second, b"second batch").unwrap();
+    browser.upload(&second).await;
+    browser.click("#send").await;
+    browser.wait_for("send a second batch without a new QR", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
+    assert_eq!(std::fs::read(incoming.join("second.dng")).unwrap(), b"second batch");
+    assert!(server.active_batch_size().await.is_none());
 
     let share = server.prepare_share(vec![upload]).await.unwrap();
     browser.visit(&share).await;

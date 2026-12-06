@@ -121,3 +121,9 @@ CI 47610037388 đã qua cả mười job, gồm kiểm thử bộ nhận, trình
 - [Windows x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15971017319)
 - [macOS Apple Silicon](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15970284015)
 - [Ubuntu x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47610037388/artifacts/15970554899)
+
+## Hiển thị tiếng Việt trên desktop
+
+Bản cài mốc `c4275625aa73` khởi động trên macOS 15.7.5 Apple Silicon. Phông mặc định của egui thiếu một số ký tự tiếng Việt và hiển thị ô vuông trên màn hình chính.
+
+Desktop nhúng Noto Sans Regular làm phông chữ tỷ lệ chính. Noto Sans được lấy nguyên bản từ [revision `ffebf8c1ee44`](https://github.com/notofonts/noto-fonts/tree/ffebf8c1ee449e544955a7e813c54f9b73848eac/hinted/ttf/NotoSans). Bộ cài đóng kèm [giấy phép OFL 1.1](../v2/crates/qrdrop-desktop/assets/NotoSans-OFL.txt). Khi cập nhật phông, cập nhật tệp giấy phép cùng nguồn và chạy lại ca kiểm tra ký tự của desktop.

@@ -15,6 +15,7 @@ WizardStyle=modern
 
 [Files]
 Source: "{#Binary}"; DestDir: "{app}"; DestName: "QRDrop.exe"; Flags: ignoreversion
+Source: "..\crates\qrdrop-desktop\assets\NotoSans-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\QRDrop V2"; Filename: "{app}\QRDrop.exe"

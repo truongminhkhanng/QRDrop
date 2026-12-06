@@ -3,18 +3,23 @@ set -euo pipefail
 binary=$1
 dist=$2
 version=$3
+assets="$(dirname "${BASH_SOURCE[0]}")/../crates/qrdrop-desktop/assets"
 deb_version=${version/-/\~}
 mkdir -p "$dist"
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications"
+mkdir -p "$root/usr/share/doc/qrdrop-v2"
+mkdir -p "$root/usr/share/icons/hicolor/256x256/apps"
 install -m 0755 "$binary" "$root/usr/bin/qrdrop-v2"
+install -m 0644 "$assets/NotoSans-OFL.txt" "$root/usr/share/doc/qrdrop-v2/NotoSans-OFL.txt"
+install -m 0644 "$assets/icon-256.png" "$root/usr/share/icons/hicolor/256x256/apps/qrdrop-v2.png"
 cat > "$root/DEBIAN/control" <<CONTROL
 Package: qrdrop-v2
 Version: $deb_version
 Architecture: amd64
 Maintainer: QRDrop
-Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0
+Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libglib2.0-bin, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libwayland-client0
 Recommends: xdg-desktop-portal, zenity
 Description: Send files over your local network
  QRDrop shares files between computers and phones over the local network.
@@ -24,6 +29,7 @@ cat > "$root/usr/share/applications/qrdrop-v2.desktop" <<'DESKTOP'
 Name=QRDrop V2
 Comment=Send and receive files over the local network
 Exec=qrdrop-v2
+Icon=qrdrop-v2
 Terminal=false
 Type=Application
 Categories=Network;FileTransfer;

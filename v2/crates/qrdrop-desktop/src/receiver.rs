@@ -7,7 +7,7 @@ use std::{
 
 use crate::{discovery::Discovery, settings::{RecentFile, Settings, StagingRoot}};
 use eframe::egui::Context;
-use qrdrop_tus_rs_check::{LanReceiver, NearbyAccess, PeerShare, PendingManifest, SavedFile, WebAssets};
+use qrdrop_tus_rs_check::{DeviceApproval, LanReceiver, NearbyAccess, PeerShare, SavedFile, WebAssets};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const WEB: WebAssets = WebAssets {
@@ -17,8 +17,7 @@ const WEB: WebAssets = WebAssets {
 
 pub enum Command {
     Enable { address: Ipv4Addr, folder: PathBuf },
-    Approve(u64),
-    Reject(u64),
+    DecideDevice { generation: u64, accept: bool },
     Share { address: Ipv4Addr, files: Vec<PathBuf> },
     Refresh { address: Ipv4Addr, folder: PathBuf },
     OpenPeer(String),
@@ -38,9 +37,8 @@ pub enum Command {
 pub enum Event {
     Snapshot(Snapshot),
     Ready(Option<&'static str>),
-    Shared(Option<(String, SocketAddr)>),
+    Shared(Result<(String, SocketAddr), &'static str>),
     Devices(Vec<SocketAddr>),
-    History(Vec<RecentFile>),
     Update(Result<Option<crate::update::Available>, ()>),
     Peer(Vec<String>),
     PeerOpened(Result<Arc<PeerShare>, ()>),
@@ -55,10 +53,9 @@ pub struct Snapshot {
     pub generation: u64,
     pub sharing_live: bool,
     pub qr_url: Option<String>,
-    pub pending: Option<PendingManifest>,
-    pub approved: bool,
+    pub device: Option<DeviceApproval>,
     pub saved: usize,
-    pub expected: usize,
+    pub expected: Option<usize>,
     pub receive_progress: Option<(u64, u64)>,
     pub nearby: Option<NearbyAccess>,
 }
@@ -82,8 +79,6 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
         let mut running = None;
         let mut generation = 0u64;
         let mut receive_config: Option<(Ipv4Addr, PathBuf)> = None;
-        let mut approved = false;
-        let mut expected = 0;
         let mut peer: Option<Arc<PeerShare>> = None;
         let mut discovery: Option<Discovery> = None;
         let mut nearby_open: Option<tokio::task::JoinHandle<()>> = None;
@@ -102,43 +97,28 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                     running = Some(listener);
                                     receive_config = Some((address, folder));
                                     generation = generation.wrapping_add(1);
-                                    approved = false;
-                                    expected = 0;
                                     None
                                 }
                                 Err(_) => Some("Không thể bật nhận tệp. Kiểm tra mạng nội bộ và thư mục nhận."),
                             }
                         }
-                        Some(Command::Approve(request)) if request == generation => {
-                            if let Some(listener) = &running {
-                                if let Some(pending) = listener.pending().await {
-                                    if listener.approve().await.is_ok() {
-                                        approved = true;
-                                        expected = pending.files.len();
-                                        None
-                                    } else {
-                                        Some("Yêu cầu đã hết hạn. Hãy bật lại chế độ nhận tệp.")
-                                    }
-                                } else {
-                                    Some("Yêu cầu đã hết hạn. Hãy bật lại chế độ nhận tệp.")
-                                }
-                            } else {
-                                Some("Hãy bật nhận tệp trước.")
-                            }
-                        }
-                        Some(Command::Reject(request)) if request == generation => {
+                        Some(Command::DecideDevice { generation: request, accept }) if request == generation => {
                             match &running {
-                                Some(listener) if listener.reject().await => Some("Đã từ chối yêu cầu gửi tệp."),
-                                _ => Some("Yêu cầu gửi tệp đã hết hạn."),
+                                Some(listener) if listener.decide_device(accept).await => {
+                                    (!accept).then_some("Đã từ chối thiết bị.")
+                                }
+                                _ => Some("Yêu cầu kết nối đã hết hạn."),
                             }
                         }
-                        Some(Command::Approve(_) | Command::Reject(_)) => Some("Yêu cầu gửi tệp đã hết hạn."),
+                        Some(Command::DecideDevice { .. }) => Some("Yêu cầu kết nối đã hết hạn."),
                         Some(Command::Share { address, files }) => {
                             if running.is_none() {
                                 match LanReceiver::enable_sharing(address, staging.path(), WEB).await {
-                                    Ok(listener) => { running = Some(listener); approved = false; expected = 0; }
+                                    Ok(listener) => { running = Some(listener); }
                                     Err(_) => {
-                                        let _ = events.send(Event::Shared(None));
+                                        let _ = events.send(Event::Shared(Err(
+                                            "Không tạo được liên kết. Kiểm tra kết nối mạng trong Cài đặt.",
+                                        )));
                                         context.request_repaint();
                                         continue;
                                     }
@@ -153,7 +133,17 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let events = events.clone();
                                 let context = context.clone();
                                 sharing = Some(tokio::spawn(async move {
-                                    let _ = events.send(Event::Shared(prepare.await.ok().map(|url| (url, address))));
+                                    let result = prepare.await.map(|url| (url, address)).map_err(|error| {
+                                        match error.kind() {
+                                            std::io::ErrorKind::InvalidInput => "Không thể chia sẻ lựa chọn này. Hãy thử chọn một tệp riêng.",
+                                            std::io::ErrorKind::PermissionDenied => "QRDrop không đọc được tệp đã chọn. Hãy kiểm tra quyền truy cập.",
+                                            std::io::ErrorKind::NotFound => "Không tìm thấy tệp đã chọn. Hãy chọn lại.",
+                                            std::io::ErrorKind::StorageFull => "Không đủ dung lượng để chuẩn bị tệp chia sẻ.",
+                                            std::io::ErrorKind::InvalidData => "Tệp đã thay đổi trong lúc chuẩn bị. Hãy chọn lại.",
+                                            _ => "Chưa tạo được liên kết tải tệp. Hãy chọn lại tệp để thử lại.",
+                                        }
+                                    });
+                                    let _ = events.send(Event::Shared(result));
                                     context.request_repaint();
                                 }));
                             }
@@ -259,7 +249,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                     let message = match share.save_with_progress(file, &folder, paused, progress).await {
                                         Ok(()) => {
                                             if let Some(file) = share.files().get(file) {
-                                                record_saved(&events, vec![SavedFile { path: file.path.clone(), bytes: file.bytes }]);
+                                                record_saved(vec![SavedFile { path: file.path.clone(), bytes: file.bytes }]);
                                             }
                                             "Đã lưu tệp trên máy tính."
                                         }
@@ -299,10 +289,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let _ = task.await;
                             }
                             if let Some(listener) = running.take() {
-                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
                             }
-                            approved = false;
-                            expected = 0;
                             match LanReceiver::enable_with_web(address, staging.path(), WEB, &folder).await {
                                 Ok(listener) => {
                                     running = Some(listener);
@@ -324,7 +312,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 let _ = task.await;
                             }
                             if let Some(listener) = running.take() {
-                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
                             }
                             None
                         }
@@ -351,10 +339,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                     if renew && !staging_is_active {
                         if let Some((address, folder)) = receive_config.as_ref() {
                             if let Some(listener) = running.take() {
-                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
+                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
                             }
-                            approved = false;
-                            expected = 0;
                             match LanReceiver::enable_with_web(*address, staging.path(), WEB, folder).await {
                                 Ok(listener) => {
                                     generation = generation.wrapping_add(1);
@@ -367,11 +353,11 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             }
                         }
                     }
-                    send_snapshot(&events, &context, running.as_ref(), approved, expected, generation).await;
+                    send_snapshot(&events, &context, running.as_ref(), generation).await;
                     continue;
                 }
             };
-            send_snapshot(&events, &context, running.as_ref(), approved, expected, generation).await;
+            send_snapshot(&events, &context, running.as_ref(), generation).await;
             let _ = events.send(Event::Ready(message));
             context.request_repaint();
         }
@@ -385,7 +371,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
             let _ = task.await;
         }
         if let Some(listener) = running {
-            if let Ok(saved) = listener.disable_and_collect().await { record_saved(&events, saved); }
+            if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
         }
     });
 }
@@ -394,23 +380,20 @@ async fn send_snapshot(
     events: &Sender<Event>,
     context: &Context,
     running: Option<&LanReceiver>,
-    approved: bool,
-    expected: usize,
     generation: u64,
 ) {
     let mut snapshot = Snapshot::default();
     if let Some(listener) = running {
-        record_saved(events, listener.take_saved_files());
+        record_saved(listener.take_saved_files());
         snapshot = Snapshot {
             enabled: true,
             receiving: listener.is_receiving(),
             generation,
             sharing_live: listener.has_live_share().await,
             qr_url: listener.qr_url().await,
-            pending: listener.pending().await,
-            approved,
+            device: listener.device_approval().await,
             saved: listener.saved_count(),
-            expected,
+            expected: listener.active_batch_size().await,
             receive_progress: listener.receive_progress().await,
             nearby: listener.pending_share_access().await,
         };
@@ -419,12 +402,10 @@ async fn send_snapshot(
     context.request_repaint();
 }
 
-fn record_saved(events: &Sender<Event>, saved: Vec<SavedFile>) {
+fn record_saved(saved: Vec<SavedFile>) {
     if saved.is_empty() {
         return;
     }
     let entries: Vec<_> = saved.into_iter().map(|file| RecentFile { path: file.path, bytes: file.bytes }).collect();
-    if let Ok(recent) = Settings::open().record_files(entries) {
-        let _ = events.send(Event::History(recent));
-    }
+    let _ = Settings::open().record_files(entries);
 }

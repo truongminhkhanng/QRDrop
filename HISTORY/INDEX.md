@@ -73,3 +73,19 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-06 · Tiếp tục QRDrop V2, xác minh bộ cài và tối ưu đọc chunk khi lưu. [Lịch sử](2026-12-06.md)
 
 2026-12-06 · Bàn giao mã nguồn và hướng dẫn chạy V2 trên Mac. [Lịch sử](2026-12-06.md#bàn-giao-mã-nguồn-sang-mac)
+
+2026-12-06 · Khôi phục nhánh V2 trên Mac, sửa phông tiếng Việt và kiểm tra DMG mới. [Lịch sử](2026-12-06.md#khôi-phục-nhánh-v2-và-sửa-dấu-tiếng-việt-trên-mac)
+
+2026-12-06 · Khôi phục biểu tượng gốc QRDrop V2 trên Mac. [Lịch sử](2026-12-06.md#khôi-phục-biểu-tượng-ứng-dụng-qrdrop-v2)
+
+2026-12-06 · Chọn tệp trên điện thoại và duyệt danh sách trên máy tính trước khi đọc nội dung. [Lịch sử](2026-12-06.md#khôi-phục-luồng-chọn-tệp-rồi-duyệt-trên-máy-tính)
+
+2026-12-06 · Duyệt thiết bị khi mở QR và dùng logo máy bay giấy cho V2. [Lịch sử](2026-12-06.md#duyệt-thiết-bị-khi-mở-qr-và-thay-logo-v2)
+
+2026-12-06 · Đối chiếu yêu cầu gốc và khoảng trống trước nghiệm thu V2. [Lịch sử](2026-12-06.md#đối-chiếu-tiến-độ-với-yêu-cầu-gốc-v2)
+
+2026-12-06 · Bổ sung thao tác sao chép liên kết nhận và tải tệp. [Lịch sử](2026-12-06.md#làm-rõ-liên-kết-gửi-giữa-hai-máy-tính)
+
+2026-12-06 · Duyệt thiết bị một lần và gửi nhiều lượt trong cùng phiên V2. [Lịch sử](2026-12-06.md#duyệt-một-lần-và-gửi-nhiều-lượt)
+
+2026-12-06 · Thêm cỡ cửa sổ và mở thư mục nhận. [Lịch sử](2026-12-06.md#kích-thước-cửa-sổ-và-mở-thư-mục-nhận)

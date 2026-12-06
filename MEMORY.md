@@ -19,3 +19,13 @@ See [History](HISTORY/INDEX.md) for evidence and previous checkpoints.
 Receiver change `c4275625aa73` is on the V2 branch. Build 47610037388 passed all ten jobs and generated all three updated test installers. Benchmark 47610037373 passed 39 cases: 5 GiB V1 29.875 s, V2 49.693 s (25.234 s upload, 24.458 s verify/save); 1,000 small files V1 24.286 s, V2 1.380 s. See sessions for artifacts and measurement limits.
 
 For a machine transfer, use [Mac setup and resume instructions](docs/QRDROP_V2_MAC_START.md). It covers the tested Apple Silicon DMG and rebuilding from source.
+
+On the Mac, the ZIP was restored to the tracked V2 branch at `bf03287525a3`. A local fix embeds Noto Sans for Vietnamese text and includes the OFL notice in installers. The rebuilt Apple Silicon DMG is in `v2/crates/qrdrop-desktop/dist/`. Its checksum, bundled license, main window and Settings were verified. Mac checks passed 13 core, 6 desktop and 11 receiver tests. Windows/Linux packaging for the font fix, physical iOS/Android and desktop LAN acceptance, and further controlled large-file benchmarking are open.
+
+The user reaffirmed the [QRDrop repository](https://github.com/truongminhkhanng/QRDrop) and the ban on exposing ports to the Internet. The user chose the black-and-white QR and paper-plane image as the new V2 app icon.
+
+V2 browser uploads require one device approval when the QR link opens. Compare the four-digit code shown on both screens. The approved device can send several sequential batches during a 30-minute session. Each batch pins paths, sizes and SHA-256 digests and gets its own upload grant. Completion/cancellation revokes that grant. The recent-receipts section is hidden. Local Chromium verified reload and two batches on one approval. Physical phone acceptance remains open.
+
+For Mac → another computer, choose the files and copy the download link once staging finishes. The receiver can open it in a same-LAN browser. The Mac DMG also has a separate copy button for the receive link. Browser/native download tests pass on loopback.
+
+V2 remembers the window preset (Gọn, Vừa or Rộng), uses native display scaling and opens the current receive folder from the main window. Resizing and folder opening were verified on Mac.

@@ -9,6 +9,35 @@ use serde::{Deserialize, Serialize};
 
 const HISTORY_LIMIT: usize = 20;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSize {
+    Compact,
+    #[default]
+    Standard,
+    Large,
+}
+
+impl WindowSize {
+    pub const CHOICES: [Self; 3] = [Self::Compact, Self::Standard, Self::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Compact => "Gọn",
+            Self::Standard => "Vừa",
+            Self::Large => "Rộng",
+        }
+    }
+
+    pub fn dimensions(self) -> [f32; 2] {
+        match self {
+            Self::Compact => [560.0, 620.0],
+            Self::Standard => [700.0, 700.0],
+            Self::Large => [860.0, 760.0],
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 pub struct RecentFile {
     pub path: String,
@@ -88,6 +117,20 @@ impl Settings {
         Ok(folder)
     }
 
+    pub fn window_size(&self) -> WindowSize {
+        self.path.as_ref()
+            .and_then(|path| fs::read(path.with_file_name("window-size.json")).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_window_size(&self, size: WindowSize) -> io::Result<()> {
+        let path = self.path.as_ref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "configuration directory is unavailable")
+        })?;
+        write_json(&path.with_file_name("window-size.json"), &size)
+    }
+
     pub fn recent_files(&self) -> Vec<RecentFile> {
         self.history_path()
             .and_then(|path| fs::read(path).ok())
@@ -126,6 +169,19 @@ fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_size_is_restored_and_invalid_values_use_default() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("receive-folder.json");
+        let settings = Settings { path: Some(path.clone()) };
+        assert_eq!(settings.window_size(), WindowSize::Standard);
+        settings.save_window_size(WindowSize::Large).unwrap();
+        let reopened = Settings { path: Some(path) };
+        assert_eq!(reopened.window_size(), WindowSize::Large);
+        fs::write(root.path().join("window-size.json"), "\"unrecognized\"").unwrap();
+        assert_eq!(reopened.window_size(), WindowSize::Standard);
+    }
 
     #[test]
     fn selected_folder_is_restored_and_can_be_changed() {

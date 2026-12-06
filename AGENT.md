@@ -26,8 +26,9 @@ Chỉ giữ nguyên khi user nói rõ “giữ nguyên câu này”, “để đ
 
 ## QRDrop invariants
 - Receiving starts off. Only an explicit desktop action creates a listener; disabling receiving closes it and cleans owned incomplete data while keeping completed files. Refresh creates a new session/QR and revokes the previous session.
-- Explicit desktop approval for an immutable manifest before any file bytes are written.
-- QR join token creates one immutable request and is consumed at valid connect; identical retries from the selected peer recover the same reply. API credentials remain necessary; peer IP is an extra restriction, never identity proof. Never log credentials or put them into memory/history/index.
+- V1 and PhoneDrop require explicit desktop approval before file bytes are written.
+- QRDrop V2 requires one desktop approval when a device opens the QR link. Compare the four-digit code on both screens. The approved device may send multiple sequential batches within its session. Each batch has an immutable manifest and a separate upload grant, revoked on completion or cancellation.
+- QR tokens are consumed at valid pairing. API credentials remain necessary. The peer IP is an additional restriction. Keep credentials out of logs, memory, history and indexes.
 - Opaque bytes; no conversion/recompression. Only guarantee the browser-supplied file object, not original Photos resources.
 - HTTP LAN is unencrypted. No claims of protection against LAN interception/MITM.
 - Private selected IPv4 only; no UPnP, relay, cloud transfer or public binding.

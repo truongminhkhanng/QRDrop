@@ -1,6 +1,7 @@
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 mod discovery;
+mod folder;
 mod receiver;
 mod settings;
 mod update;
@@ -9,8 +10,9 @@ use std::{net::{Ipv4Addr, SocketAddr}, path::PathBuf, thread::JoinHandle};
 
 use eframe::egui::{self, ColorImage, TextureHandle};
 use qrcode::{QrCode, types::Color};
+use qrdrop_tus_rs_check::DeviceApproval;
 use receiver::{Command, Event, Snapshot};
-use settings::{RecentFile, Settings};
+use settings::{Settings, WindowSize};
 use tokio::sync::mpsc;
 
 fn main() -> eframe::Result {
@@ -18,17 +20,40 @@ fn main() -> eframe::Result {
         println!("QRDrop {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
+        .expect("QRDrop application icon must be a valid PNG");
+    let settings = Settings::open();
+    let window_size = settings.window_size();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([560.0, 620.0])
-            .with_min_inner_size([420.0, 520.0]),
+            .with_inner_size(window_size.dimensions())
+            .with_min_inner_size([420.0, 520.0])
+            .with_icon(icon),
         ..Default::default()
     };
     eframe::run_native(
         "QRDrop",
         options,
-        Box::new(|context| Ok(Box::new(Desktop::new(&context.egui_ctx)))),
+        Box::new(move |context| {
+            context.egui_ctx.set_fonts(desktop_fonts());
+            Ok(Box::new(Desktop::new(&context.egui_ctx, settings, window_size)))
+        }),
     )
+}
+
+fn desktop_fonts() -> egui::FontDefinitions {
+    const NOTO_SANS: &str = "Noto Sans";
+    let mut fonts = egui::FontDefinitions::default();
+    fonts.font_data.insert(
+        NOTO_SANS.to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/NotoSans-Regular.ttf")).into(),
+    );
+    fonts
+        .families
+        .entry(egui::FontFamily::Proportional)
+        .or_default()
+        .insert(0, NOTO_SANS.to_owned());
+    fonts
 }
 
 struct Desktop {
@@ -36,8 +61,8 @@ struct Desktop {
     address: Option<Ipv4Addr>,
     folder: Option<PathBuf>,
     settings: Settings,
+    window_size: WindowSize,
     settings_open: bool,
-    history: Vec<RecentFile>,
     checking_update: bool,
     update_status: Option<Result<Option<update::Available>, ()>>,
     default_folder: Option<PathBuf>,
@@ -62,12 +87,9 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(context: &egui::Context) -> Self {
-        context.set_pixels_per_point(1.12);
+    fn new(context: &egui::Context, settings: Settings, window_size: WindowSize) -> Self {
         let addresses = lan_addresses();
-        let settings = Settings::open();
         let default_folder = settings.default_folder();
-        let history = settings.recent_files();
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = std::sync::mpsc::channel();
         let context = context.clone();
@@ -77,8 +99,8 @@ impl Desktop {
             addresses,
             folder: default_folder.clone(),
             settings,
+            window_size,
             settings_open: false,
-            history,
             checking_update: false,
             update_status: None,
             default_folder,
@@ -147,19 +169,18 @@ impl Desktop {
                     }
                     self.snapshot = snapshot;
                 }
-                Event::Shared(share) => {
+                Event::Shared(result) => {
                     self.sharing = false;
-                    self.share_qr = share.as_ref().and_then(|(url, _)| qr_texture(context, url));
-                    self.share_url = share.map(|(url, address)| {
-                        let _ = self.commands.send(Command::Advertise(address));
-                        url
-                    });
-                    if self.share_qr.is_none() {
-                        self.message = Some("Chưa thể chia sẻ tệp. Kiểm tra tệp đã chọn và dung lượng trống.");
+                    match result {
+                        Ok((url, address)) => {
+                            self.share_qr = qr_texture(context, &url);
+                            self.share_url = Some(url);
+                            let _ = self.commands.send(Command::Advertise(address));
+                        }
+                        Err(message) => self.message = Some(message),
                     }
                 }
                 Event::Devices(devices) => self.devices = devices,
-                Event::History(history) => self.history = history,
                 Event::Update(result) => {
                     self.checking_update = false;
                     self.update_status = Some(result);
@@ -214,6 +235,9 @@ impl eframe::App for Desktop {
         let green = egui::Color32::from_rgb(24, 91, 60);
         egui::TopBottomPanel::bottom("actions").show(context, |ui| {
             ui.add_space(8.0);
+            if let Some(message) = self.message {
+                ui.label(message);
+            }
             ui.horizontal_wrapped(|ui| {
                 if self.snapshot.enabled {
                     let text = if self.snapshot.receiving { "Tắt nhận tệp" } else { "Dừng chia sẻ" };
@@ -232,10 +256,17 @@ impl eframe::App for Desktop {
                         }
                     }
                 }
-                if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.pending.is_none() && (!self.snapshot.approved || self.snapshot.saved == self.snapshot.expected) && !self.snapshot.sharing_live && !self.sharing, egui::Button::new("Làm mới QR")).clicked() {
+                if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.expected.is_none() && !self.snapshot.sharing_live && !self.sharing, egui::Button::new("Làm mới QR")).clicked() {
                     if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
                         self.request(Command::Refresh { address, folder });
                     }
+                }
+                if ui.add_enabled(self.folder.is_some(), egui::Button::new("Mở thư mục nhận")).clicked()
+                    && let Some(path) = &self.folder
+                {
+                    self.message = folder::open(path).err().map(|_| {
+                        "Không mở được thư mục nhận. Kiểm tra thư mục hoặc chọn thư mục khác."
+                    });
                 }
                 if ui.button("Cài đặt").clicked() {
                     self.settings_open = true;
@@ -252,47 +283,55 @@ impl eframe::App for Desktop {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         if self.snapshot.receiving {
-                            if let Some(pending) = &self.snapshot.pending {
-                                ui.heading("Yêu cầu gửi tệp");
-                                ui.label(format!("Điện thoại muốn gửi {} tệp.", pending.files.len()));
-                                egui::ScrollArea::vertical().id_salt("pending").max_height(140.0).show(ui, |ui| {
-                                    for (path, bytes) in &pending.files {
-                                        ui.label(format!("{path} ({bytes} byte)"));
-                                    }
-                                });
-                                ui.label(format!("Còn {} giây để cho phép.", pending.time_left.as_secs() + 1));
+                            if let Some(DeviceApproval::Pending { peer, code, time_left }) = &self.snapshot.device {
+                                ui.heading("Cho phép thiết bị kết nối?");
+                                ui.label(format!("Địa chỉ mạng: {peer}"));
+                                ui.label(format!("Mã trên thiết bị gửi: {code}"));
+                                ui.label(format!("Kiểm tra mã khớp trước khi duyệt. Còn {} giây.", time_left.as_secs() + 1));
                                 ui.horizontal(|ui| {
-                                    if ui.add_enabled(!self.busy, egui::Button::new("Từ chối")).clicked() {
-                                        self.request(Command::Reject(self.snapshot.generation));
-                                    }
-                                    if ui.add_enabled(!self.busy, egui::Button::new("Cho phép")).clicked() {
-                                        self.request(Command::Approve(self.snapshot.generation));
+                                    for (label, accept) in [("Từ chối", false), ("Cho phép kết nối", true)] {
+                                        if ui.add_enabled(!self.busy, egui::Button::new(label)).clicked() {
+                                            self.request(Command::DecideDevice { generation: self.snapshot.generation, accept });
+                                        }
                                     }
                                 });
-                            } else if self.snapshot.approved {
-                                ui.heading("Đang nhận tệp");
-                                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, self.snapshot.expected));
+                            } else if let Some(expected) = self.snapshot.expected {
+                                if self.snapshot.receive_progress.is_none() {
+                                    ui.heading("Thiết bị đang chuẩn bị tệp");
+                                } else {
+                                    ui.heading("Đang nhận tệp");
+                                }
+                                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, expected));
                                 if let Some((received, total)) = self.snapshot.receive_progress.filter(|(_, total)| *total > 0) {
                                     ui.add(egui::ProgressBar::new(received as f32 / total as f32).show_percentage());
                                     if received < total && received > 0 && let Some(start) = self.receive_started {
                                         let speed = received as f64 / start.elapsed().as_secs_f64().max(0.001);
                                         let seconds = ((total - received) as f64 / speed).ceil() as u64;
                                         ui.label(format!("{:.1} MB/s · Còn khoảng {seconds} giây", speed / 1_000_000.0));
-                                    } else if received == total && self.snapshot.saved < self.snapshot.expected {
+                                    } else if received == total && self.snapshot.saved < expected {
                                         ui.label("Đang kiểm tra và lưu tệp…");
                                     }
                                 }
+                            } else if matches!(self.snapshot.device, Some(DeviceApproval::Approved)) {
+                                ui.heading("Thiết bị đã được duyệt");
+                                ui.label("Bạn có thể gửi thêm tệp từ thiết bị đã duyệt.");
                             } else if let Some(qr) = &self.qr {
                                 ui.heading("Quét mã QR để gửi tệp");
                                 ui.image((qr.id(), egui::vec2(240.0, 240.0)));
-                                ui.label("Dùng camera điện thoại quét mã.");
+                                if let Some(url) = &self.qr_url {
+                                    if ui.button("Sao chép liên kết nhận tệp").clicked() {
+                                        context.copy_text(url.clone());
+                                        self.message = Some("Đã sao chép liên kết nhận tệp.");
+                                    }
+                                }
+                                ui.label("Quét QR hoặc mở liên kết trên thiết bị cùng mạng.");
                             } else {
                                 ui.heading("Mã QR đã hết hạn");
                                 ui.label("Đang chờ mã mới. Bạn có thể chọn Làm mới QR.");
                             }
                         } else {
                             ui.heading("Đang tắt nhận tệp");
-                            ui.label("Bật nhận tệp để tạo mã QR kết nối điện thoại.");
+                            ui.label("Bật nhận tệp để tạo mã QR và liên kết nhận.");
                         }
                         ui.add_space(8.0);
                     });
@@ -325,11 +364,6 @@ impl eframe::App for Desktop {
                             self.start_share(vec![folder]);
                         }
                     }
-                    if let Some(url) = &self.share_url {
-                        if ui.button("Sao chép liên kết gửi").clicked() {
-                            context.copy_text(url.clone());
-                        }
-                    }
                 });
                 if self.address.is_none() {
                     ui.label("Chưa có kết nối mạng nội bộ. Kiểm tra kết nối trong Cài đặt.");
@@ -337,9 +371,16 @@ impl eframe::App for Desktop {
                 if self.sharing {
                     ui.label("Đang chuẩn bị tệp để gửi…");
                 }
-                if let Some(qr) = &self.share_qr {
-                    ui.label("Quét mã QR này để tải tệp xuống điện thoại.");
-                    ui.image((qr.id(), egui::vec2(210.0, 210.0)));
+                if let Some(url) = &self.share_url {
+                    ui.strong("Tệp đang chia sẻ");
+                    if ui.button("Sao chép liên kết tải tệp").clicked() {
+                        context.copy_text(url.clone());
+                        self.message = Some("Đã sao chép liên kết tải tệp.");
+                    }
+                    ui.label("Mở liên kết trên trình duyệt của thiết bị cùng mạng.");
+                    if let Some(qr) = &self.share_qr {
+                        ui.image((qr.id(), egui::vec2(210.0, 210.0)));
+                    }
                 }
                 if let Some(access) = self.snapshot.nearby.clone() {
                     ui.label(format!("Thiết bị {} muốn tải tệp đang chia sẻ.", access.peer));
@@ -400,20 +441,6 @@ impl eframe::App for Desktop {
                         }
                     }
                 });
-                ui.separator();
-                ui.strong("Đã nhận gần đây");
-                if self.history.is_empty() {
-                    ui.weak("Tệp nhận thành công sẽ xuất hiện ở đây.");
-                } else {
-                    egui::ScrollArea::vertical().id_salt("recent-files").max_height(110.0).show(ui, |ui| {
-                        for file in &self.history {
-                            ui.label(format!("{} · {} byte", file.path, file.bytes));
-                        }
-                    });
-                }
-                if let Some(message) = self.message {
-                    ui.label(message);
-                }
                 ui.add_space(12.0);
                 ui.weak("Kết nối HTTP chưa mã hóa. Chỉ dùng trên mạng bạn tin cậy.");
             });
@@ -422,6 +449,29 @@ impl eframe::App for Desktop {
         if self.settings_open {
             let mut open = self.settings_open;
             egui::Window::new("Cài đặt").open(&mut open).collapsible(false).show(context, |ui| {
+                ui.label("Kích thước cửa sổ");
+                ui.horizontal_wrapped(|ui| {
+                    for size in WindowSize::CHOICES {
+                        if ui.selectable_label(self.window_size == size, size.label()).clicked() {
+                            match self.settings.save_window_size(size) {
+                                Ok(()) => {
+                                    self.window_size = size;
+                                    let zoom = context.zoom_factor();
+                                    let mut dimensions = egui::Vec2::from(size.dimensions()) / zoom;
+                                    if let Some(monitor) = ui.input(|input| input.viewport().monitor_size) {
+                                        dimensions = dimensions.min(monitor - egui::vec2(32.0, 64.0) / zoom);
+                                    }
+                                    if ui.input(|input| input.viewport().maximized == Some(true)) {
+                                        context.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+                                    }
+                                    context.send_viewport_cmd(egui::ViewportCommand::InnerSize(dimensions));
+                                }
+                                Err(_) => self.message = Some("Không lưu được kích thước cửa sổ."),
+                            }
+                        }
+                    }
+                });
+                ui.separator();
                 ui.label("Thư mục nhận mặc định");
                 folder_label(ui, self.default_folder.as_deref());
                 if ui.add_enabled(!self.snapshot.receiving && !self.busy, egui::Button::new("Đổi thư mục mặc định")).clicked() {
@@ -541,4 +591,24 @@ fn qr_texture(context: &egui::Context, url: &str) -> Option<TextureHandle> {
         ColorImage::from_gray([side, side], &pixels),
         egui::TextureOptions::NEAREST,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proportional_font_supports_vietnamese_labels() {
+        let context = egui::Context::default();
+        context.set_fonts(desktop_fonts());
+        let _ = context.run(egui::RawInput::default(), |context| {
+            let font = egui::FontId::proportional(14.0);
+            context.fonts_mut(|fonts| {
+                assert!(fonts.has_glyphs(
+                    &font,
+                    "Đang tắt nhận tệp · Bật nhận tệp · Làm mới QR · Cài đặt · Đổi thư mục mặc định",
+                ));
+            });
+        });
+    }
 }

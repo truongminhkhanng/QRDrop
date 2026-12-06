@@ -13,4 +13,5 @@ input { display: block; font: inherit; max-width: 100%; }
 #folder-label { margin-top: 1rem; }
 
 button { font: inherit; padding: .5rem .75rem; }
+#send { margin-top: 1rem; }
 #transfer-actions { margin-top: 1rem; }
