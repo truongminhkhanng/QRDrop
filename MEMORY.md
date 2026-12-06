@@ -29,3 +29,5 @@ V2 browser uploads require one device approval when the QR link opens. Compare t
 For Mac → another computer, choose the files and copy the download link once staging finishes. The receiver can open it in a same-LAN browser. The Mac DMG also has a separate copy button for the receive link. Browser/native download tests pass on loopback.
 
 V2 remembers the window preset (Gọn, Vừa or Rộng), uses native display scaling and opens the current receive folder from the main window. Resizing and folder opening were verified on Mac.
+
+Published [2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) from `0ff4a88`. CI build 47617595260 and audit 47617595294 passed. GitHub asset checksums match. PhoneDrop remains Latest.
