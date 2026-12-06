@@ -2,13 +2,24 @@
 
 [English](README.md) · **Tiếng Việt**
 
-Gửi tệp từ điện thoại sang máy tính bằng cách quét mã QR. Điện thoại dùng trình duyệt, không cần cài thêm ứng dụng.
+Gửi tệp giữa điện thoại và máy tính cùng mạng nội bộ bằng mã QR hoặc liên kết. Ứng dụng máy tính viết bằng Rust. Điện thoại và máy tính khác có thể dùng trình duyệt.
 
-[PhoneDrop 1.0.7](phonedrop/README.md) cũng có bản cho Windows x64 và Linux x86_64.
+## Bản thử QRDrop V2
 
-Bộ cài **1.0.0 đã phát hành** chỉ hỗ trợ mạng nội bộ. Nhánh source này đang phát triển **1.1.0**, bổ sung nhận tệp qua Internet bằng máy chủ trung chuyển HTTPS. Máy chủ chưa được triển khai và chưa có bộ cài 1.1.0 phát hành. Hướng dẫn cài đặt và dùng mạng nội bộ bên dưới áp dụng cho 1.0.0.
+[Tải QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) cho Windows x64, Mac dùng chip Apple Silicon hoặc Ubuntu x64.
 
-**QRDrop V2 đang phát triển.** Bản dành cho mạng nội bộ có mã nguồn và hướng dẫn build riêng. Xem [README QRDrop V2](v2/README.md#tiếng-việt) để biết tiến độ.
+1. Trên máy tính nhận, bấm **Bật nhận tệp**.
+2. Trên thiết bị gửi, quét mã QR hoặc mở liên kết nhận tệp bằng trình duyệt.
+3. Đối chiếu mã bốn chữ số trên hai màn hình rồi bấm **Cho phép kết nối** trên máy nhận. Sau khi được duyệt, bạn có thể gửi nhiều lượt trên cùng trang trong phiên.
+
+[Hướng dẫn sử dụng](v2/README.md#tiếng-việt) · [PhoneDrop 1.0.7](https://github.com/truongminhkhanng/QRDrop/releases/tag/phonedrop-v1.0.7)
+
+## QRDrop V1
+
+<details>
+<summary>Các bản QRDrop trước và hướng dẫn</summary>
+
+QRDrop 1.0.0 hỗ trợ gửi tệp trong mạng nội bộ. Mã nguồn phát triển riêng của V1.1 có máy chủ trung chuyển HTTPS chưa được triển khai và chưa có bộ cài phát hành.
 
 ## Nhận qua Internet trong 1.1.0
 
@@ -71,3 +82,5 @@ Trong bản 1.0.0 dùng mạng nội bộ đã phát hành, tệp đi trực ti�
 **Kết nối HTTP chưa mã hóa. Chỉ dùng trên mạng bạn tin cậy.** Mã QR và quyền gửi không thay thế mã hóa mạng. Xem [thông tin bảo mật](SECURITY.vi.md) để biết thêm.
 
 QRDrop giữ nguyên dữ liệu tệp do trình duyệt cung cấp. Với ảnh hoặc video chọn từ Photos, dữ liệu có thể khác bản gốc trong thư viện của điện thoại.
+
+</details>

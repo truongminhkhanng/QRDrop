@@ -91,3 +91,5 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-06 · Thêm cỡ cửa sổ và mở thư mục nhận. [Lịch sử](2026-12-06.md#kích-thước-cửa-sổ-và-mở-thư-mục-nhận)
 
 2026-12-06 · Công bố bản thử QRDrop V2 2.0.0-alpha.1 trên GitHub. [Lịch sử](2026-12-06.md#phát-hành-qrdrop-v2-200-alpha1)
+
+2026-12-06: [Đưa QRDrop V2 lên main](2026-12-06.md#đưa-qrdrop-v2-lên-main).

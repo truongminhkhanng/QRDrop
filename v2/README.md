@@ -2,9 +2,9 @@
 
 **English** · [Tiếng Việt](#tiếng-việt)
 
-QRDrop V2 lets a phone send files to a computer through its browser on the local network. Enable receiving and approve the device on the computer. The approved device can send multiple batches in the same session. QRDrop checks file integrity before saving and preserves existing files.
+QRDrop V2 receives files from a phone or another computer through a browser on the local network. Enable receiving and approve the device on the computer. The approved device can send multiple batches in the same session. QRDrop checks file integrity before saving and preserves existing files.
 
-**Preview.** QRDrop V2 is in development. Download test installers from [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). For the stable V1 app, see [QRDrop 1.0.0](../README.md).
+**Preview.** QRDrop V2 is in development. Download test installers from [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). For the stable V1 app, see [QRDrop 1.0.0](../README.md#qrdrop-v1).
 
 ## Local network and file quality
 
@@ -47,9 +47,9 @@ To verify installers and transfers on phones, follow the [physical device test g
 
 ## Tiếng Việt
 
-QRDrop V2 gửi tệp từ điện thoại sang máy tính qua trình duyệt trong cùng mạng nội bộ. Bật nhận tệp và duyệt thiết bị trên máy tính. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
+QRDrop V2 nhận tệp từ điện thoại hoặc máy tính khác qua trình duyệt trong cùng mạng nội bộ. Bật nhận tệp và duyệt thiết bị trên máy tính. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
 
-**Bản thử.** QRDrop V2 đang được phát triển. Tải bộ cài tại [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). Bản V1 ổn định có tại [QRDrop 1.0.0](../README.vi.md).
+**Bản thử.** QRDrop V2 đang được phát triển. Tải bộ cài tại [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). Bản V1 ổn định có tại [QRDrop 1.0.0](../README.vi.md#qrdrop-v1).
 
 ### Mạng nội bộ và chất lượng tệp
 

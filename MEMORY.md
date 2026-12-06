@@ -2,7 +2,7 @@
 
 ## QRDrop V2 — active development
 
-The user resumed project work on 2026-12-06 through AGENT.md and MEMORY.md. Scope, acceptance, tool/library decisions, and restart details are in [handoff](docs/QRDROP_V2_HANDOFF.md), [sessions](docs/QRDROP_V2_SESSIONS.md), and [device testing](docs/QRDROP_V2_DEVICE_TESTING.md). Development branch is `rewrite/rust-native-v2`. Keep main and existing releases intact. No stable V2 release has been published.
+The user resumed project work on 2026-12-06 through AGENT.md and MEMORY.md. Scope, acceptance, tool/library decisions, and restart details are in [handoff](docs/QRDROP_V2_HANDOFF.md), [sessions](docs/QRDROP_V2_SESSIONS.md), and [device testing](docs/QRDROP_V2_DEVICE_TESTING.md). User approved promoting V2 to `main` and featuring the alpha in README and About. PhoneDrop remains Latest.
 
 V2 is LAN-only Rust native desktop (eframe/egui) and Rust WASM browser frontend. Strict desktop approval, immutable manifests, bounded chunk/Tus uploads and no-clobber SHA-256 publication apply. Phone → desktop, desktop → phone and desktop → desktop have automated coverage. Desktop receives off by default and supports a remembered default folder plus a session override; outbound sharing does not enable inbound receiving. Folder paths, browser reload resume, native pause/resume, progress, receipts, mDNS, user-initiated update detection and crash-safe staging are implemented. User-facing-copy guidance applies to UI and docs. See history for prior implementation evidence.
 

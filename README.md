@@ -2,15 +2,26 @@
 
 **English** · [Tiếng Việt](README.vi.md)
 
-Send files from your phone to your computer by scanning a QR code. Your phone uses a web browser; no mobile app is required.
+Send files between phones and computers on the same local network using a QR code or link. The desktop app is built in Rust, and phones and other computers can use a browser.
 
-[PhoneDrop 1.0.7](phonedrop/README.md) is also available for Windows x64 and Linux x86_64.
+## QRDrop V2 preview
+
+[Download QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) for Windows x64, Apple Silicon Macs, or Ubuntu x64.
+
+1. On the receiving computer, select **Bật nhận tệp** (Enable receiving).
+2. Scan the QR code or open the copied receive link in a browser on the sending device.
+3. Compare the four-digit code on both screens and approve the device on the receiving computer. You can then send multiple batches from the same page during the session.
+
+[User guide and build instructions](v2/README.md) · [PhoneDrop 1.0.7](https://github.com/truongminhkhanng/QRDrop/releases/tag/phonedrop-v1.0.7)
+
+## QRDrop V1
+
+<details>
+<summary>Earlier QRDrop versions and documentation</summary>
 
 [Download QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0)
 
-The published **1.0.0** installers support local networks only. This branch contains **1.1.0 in development**, with Internet reception through an HTTPS relay. The relay has not been deployed and no 1.1.0 installers have been released. The installation and local-network instructions below apply to 1.0.0.
-
-**QRDrop V2 is in development.** The Rust desktop app and browser sender are tracked separately. For the current status and build instructions, see the [QRDrop V2 README](v2/README.md).
+QRDrop 1.0.0 supports local-network transfers. The separate V1.1 development code includes an HTTPS relay that was never deployed or released in an installer.
 
 ## Internet reception in 1.1.0
 
@@ -77,3 +88,5 @@ In the published 1.0.0 local-network version, files travel directly from your ph
 **The HTTP connection is not encrypted. Use QRDrop only on a network you trust.** A QR code and transfer permission do not replace network encryption. See the [security details](SECURITY.md).
 
 QRDrop preserves the file data supplied by the browser. Photos and videos chosen from a phone's photo library may differ from the original library resources.
+
+</details>

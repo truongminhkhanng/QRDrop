@@ -2,17 +2,17 @@
 
 **GitHub description**
 
-Send files from your phone to your computer over a local network using a QR code and desktop approval.
+QRDrop V2 is a Rust desktop app for sending files between phones and computers over a local network using a QR code or link.
 
 **Website**
 
-https://github.com/truongminhkhanng/QRDrop/releases
+[Download QRDrop V2](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1)
 
 **Topics**
 
-`file-transfer`, `local-network`, `qr-code`, `tauri`, `rust`, `python`, `windows`, `macos`, `linux`
+`file-transfer`, `local-network`, `qr-code`, `rust`, `webassembly`, `windows`, `macos`, `linux`
 
 ## Downloads
 
-- [QRDrop 1.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/v1.0.0) for Windows, macOS and Linux.
-- [PhoneDrop 1.0.7](https://github.com/truongminhkhanng/QRDrop/releases/tag/phonedrop-v1.0.7) for Windows x64 and Linux x86_64. The desktop app requests approval before receiving files.
+- [QRDrop V2 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) preview for Windows x64, Apple Silicon Macs and Ubuntu x64.
+- [PhoneDrop 1.0.7](https://github.com/truongminhkhanng/QRDrop/releases/tag/phonedrop-v1.0.7) for Windows x64 and Linux x86_64.
