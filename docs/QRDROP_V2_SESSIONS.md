@@ -80,3 +80,22 @@ Với tệp 512 MiB, cấu hình 2 MiB / 4 luồng đạt 74,4 MiB/s. Cấu hìn
 CI 47513795060 tạo bộ cài Windows x64, macOS Apple Silicon và Ubuntu x64, kèm tệp SHA-256. Trên Ubuntu, CI cài `.deb` bằng `apt` và mở ứng dụng trong Xvfb. Cửa sổ xuất hiện sau 1.157 ms với khoảng lấy mẫu 50 ms. Tại thời điểm đó, tiến trình QRDrop dùng 120.912 KiB RSS, đỉnh 122.560 KiB RSS và 0,12 giây CPU. Đây là một lần đo V2 trên CI. Cần đo V1 trên cùng môi trường để đối chiếu. [Số đo và ảnh cửa sổ](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15929438673)
 
 Tải bộ cài thử từ CI rồi chạy các ca trong [hướng dẫn kiểm thử thiết bị thật](QRDROP_V2_DEVICE_TESTING.md). [Windows](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930417495) · [macOS](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930277616) · [Ubuntu](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513795060/artifacts/15930456359)
+
+### Mốc đo theo giai đoạn
+
+CI 47513627180 hoàn thành 39 ca. Bảng dưới đây là số đo V2 trên runner Ubuntu qua TCP loopback, với chunk 2 MiB và tối đa 4 tác vụ. Tổng thời gian còn gồm bước tạo yêu cầu và duyệt.
+
+| Tệp | Tải lên | Xác minh và lưu | Tổng |
+|---|---:|---:|---:|
+| 1 GiB | 7,824 giây | 10,695 giây | 18,519 giây |
+| 5 GiB | 49,981 giây | 36,218 giây | 86,200 giây |
+
+[Số liệu đầy đủ](https://github.com/truongminhkhanng/QRDrop/actions/runs/47513627180/artifacts/15930127150)
+
+### Bộ cài thử có phiên bản từ Cargo
+
+CI 47514506006 hoàn thành kiểm tra bộ nhận, Chromium và đóng gói trên cả ba nền tảng. Các bộ cài sau được tạo từ commit `d2e6b508e06f`. Dùng [hướng dẫn nghiệm thu thiết bị thật](QRDROP_V2_DEVICE_TESTING.md) khi thử trên mạng LAN.
+
+- [Windows x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930224466)
+- [macOS Apple Silicon](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930243935)
+- [Ubuntu x64](https://github.com/truongminhkhanng/QRDrop/actions/runs/47514506006/artifacts/15930088153)
