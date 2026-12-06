@@ -71,3 +71,5 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-05: [QRDrop V2 branch, session routing and offline core](2026-12-05.md#qrdrop-v2-rust-native).
 
 2026-12-06 · Tiếp tục QRDrop V2, xác minh bộ cài và tối ưu đọc chunk khi lưu. [Lịch sử](2026-12-06.md)
+
+2026-12-06 · Bàn giao mã nguồn và hướng dẫn chạy V2 trên Mac. [Lịch sử](2026-12-06.md#bàn-giao-mã-nguồn-sang-mac)

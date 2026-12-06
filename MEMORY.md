@@ -17,3 +17,5 @@ PhoneDrop is separate and LAN-only, requires explicit PC approval within 60s, pr
 See [History](HISTORY/INDEX.md) for evidence and previous checkpoints.
 
 Receiver change `c4275625aa73` is on the V2 branch. Build 47610037388 passed all ten jobs and generated all three updated test installers. Benchmark 47610037373 passed 39 cases: 5 GiB V1 29.875 s, V2 49.693 s (25.234 s upload, 24.458 s verify/save); 1,000 small files V1 24.286 s, V2 1.380 s. See sessions for artifacts and measurement limits.
+
+For a machine transfer, use [Mac setup and resume instructions](docs/QRDROP_V2_MAC_START.md). It covers the tested Apple Silicon DMG and rebuilding from source.
