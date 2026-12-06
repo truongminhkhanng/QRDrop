@@ -25,7 +25,7 @@ use crate::publish::Destination;
 use qrdrop_core::{APPROVAL_TIMEOUT, FileOffer, Manifest, ManifestLimits};
 use serde::{Deserialize, Serialize};
 use tokio::{net::TcpListener, sync::{Mutex, RwLock, Semaphore, oneshot, watch}, task::JoinHandle};
-use tus_axum::{RouterOptions, TusState, create_router_with_download};
+use tus_axum::{RouterOptions, TusState, create_router};
 use tus_protocol::{
     Config, NoopHookExecutor, ProtocolHandle, locking::file::FileLocker,
     state::file::FileStateStore, storage::file::FileStorage,
@@ -35,6 +35,8 @@ use crate::download::{self, SharedDownload};
 use crate::{GRANT_BYTES, Receiver, TransferProfile, decode_bearer, random_secret, secret_text};
 use subtle::ConstantTimeEq;
 
+mod staged_reads;
+
 pub const STAGING_SESSION_PREFIX: &str = "qrdrop-session-";
 
 const REQUEST_ID: u64 = 1;
@@ -43,7 +45,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct LanReceiver {
     state: Arc<LanState>,
-    uploads: Router,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<io::Result<()>>>,
 }
@@ -210,8 +211,9 @@ impl LanReceiver {
             FileLocker::new(receive_staging.join("locks")).await.map_err(io::Error::other)?,
             NoopHookExecutor::new(),
         );
-        let uploads = create_router_with_download(TusState::new(protocol), RouterOptions::default())
+        let uploads = create_router(TusState::new(protocol), RouterOptions::default())
             .map_err(io::Error::other)?;
+        let staged_reads = staged_reads::router(&receive_staging).await?;
         let receiver = Arc::new(Receiver::with_profile(profile));
         let state = Arc::new(LanState {
             address,
@@ -227,7 +229,7 @@ impl LanReceiver {
             receiver,
             pairing: Mutex::new(Pairing::Open(random_secret().map_err(io::Error::other)?)),
             output,
-            uploads: uploads.clone(),
+            uploads: staged_reads,
             _staging: staging,
             receive_staging,
         });
@@ -242,7 +244,7 @@ impl LanReceiver {
             .route("/api/finish/{file}", post(finish))
             .layer(DefaultBodyLimit::max(1024 * 1024))
             .with_state(state.clone())
-            .merge(state.receiver.protect(uploads.clone()));
+            .merge(state.receiver.protect(uploads));
         if let Some(web) = web {
             app = app.merge(web_routes(web));
         }
@@ -253,7 +255,7 @@ impl LanReceiver {
                 .with_graceful_shutdown(async { let _ = stopping.await; })
                 .await
         });
-        Ok(Self { state, uploads, stop: Some(stop), task: Some(task) })
+        Ok(Self { state, stop: Some(stop), task: Some(task) })
     }
 
     pub fn address(&self) -> SocketAddr {
@@ -390,7 +392,7 @@ impl LanReceiver {
 
     /// The desktop provides a path resolved inside its chosen destination.
     pub async fn finish_file(&self, file: usize, destination: &Path) -> io::Result<()> {
-        self.state.receiver.finish_file(REQUEST_ID, file, &self.uploads, destination).await
+        self.state.receiver.finish_file(REQUEST_ID, file, &self.state.uploads, destination).await
     }
 
     pub async fn disable(self) -> io::Result<()> {
@@ -876,6 +878,10 @@ mod tests {
         assert!(created.starts_with("HTTP/1.1 201"));
         assert!(created.lines().any(|line| line == "upload-offset: 0"));
         let path = created.lines().find_map(|line| line.strip_prefix("location: ")).unwrap();
+        let finish_headers = [("Authorization", upload_auth.as_str())];
+        let incomplete = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
+        assert!(incomplete.starts_with("HTTP/1.1 422"));
+        assert!(!root.path().join("Album/original.dng").exists());
         let checksum = format!("sha256 {}", STANDARD.encode(sha256));
         let uploaded = http(
             address,
@@ -900,7 +906,6 @@ mod tests {
         assert!(resumed.lines().any(|line| line == "upload-offset: 8"));
         assert_eq!(server.receive_progress().await, Some((8, 8)));
         let destination = root.path().join("Album/original.dng");
-        let finish_headers = [("Authorization", upload_auth.as_str())];
         let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(saved.starts_with("HTTP/1.1 204"));
         let retry = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
