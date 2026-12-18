@@ -6,7 +6,7 @@ Mở thư mục gốc đã giải nén trong trình soạn thảo hoặc Codex. 
 
 ## Chạy bản thử đã build
 
-Tải DMG macOS Apple Silicon từ [QRDrop 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1). Trang phát hành cũng có bản Windows x64 và Ubuntu x64.
+Tải DMG macOS Apple Silicon từ [QRDrop 2.0.0](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0). Trang phát hành cũng có bản Windows x64, Windows ARM64 và Ubuntu x64.
 
 ## Build và chạy từ mã nguồn
 
