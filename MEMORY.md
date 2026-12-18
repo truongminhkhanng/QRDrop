@@ -32,4 +32,4 @@ New installs use QRDrop for desktop settings and cache, and the Ubuntu package i
 
 Current Windows installer includes optional, administrator-approved private LAN access. The renamed build passed 34 Rust tests, the Chromium transfer case and a 1 MiB TCP benchmark. Verification with real UAC and physical phones is pending. [Rename and firewall checkpoint](HISTORY/2026-12-18.md#đổi-tên-dự-án-thành-qrdrop).
 
-The local main branch now contains the cross-platform packaging workflow changes for Windows x64, Windows ARM64, macOS Apple Silicon and Ubuntu amd64. Manual dispatch can optionally create a draft release at the Cargo version. Actions have not been run. Publishing to main requires a repository writer. Use a temporary sign-in for this push and skip CI.
+GitHub main includes the four-platform release workflow. The bilingual READMEs describe installation, pairing, sharing, recovery and building from source. Check GitHub Releases for published installers and GitHub Actions for the current build status.

@@ -4,7 +4,7 @@
 
 QRDrop receives files from a phone or another computer through a browser on the local network. Enable receiving and approve the device on the computer. The approved device can send multiple batches in the same session. QRDrop checks file integrity before saving and preserves existing files.
 
-**Preview.** QRDrop is in development. Download test installers from [QRDrop 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1).
+**Preview.** QRDrop is in development. Choose a QRDrop test build and its installer on [GitHub Releases](https://github.com/truongminhkhanng/QRDrop/releases).
 
 ## Local network and file quality
 
@@ -51,7 +51,7 @@ To verify installers and transfers on phones, follow the [physical device test g
 
 ### Prepare a GitHub release
 
-Once the workflow is on GitHub, open **Actions → QRDrop build → Run workflow** and select `main`. Select **Create a draft release with the four tested installers** to collect the Windows x64, Windows ARM64, macOS Apple Silicon and Ubuntu 24.04 amd64 installers and `SHA256SUMS.txt` in a draft. Review the draft under **Releases** before publishing. Leave the option unchecked to download the build artifacts without creating a release.
+Open **Actions → QRDrop build → Run workflow** and select `main`. Select **Create a draft release with the four tested installers** to collect the Windows x64, Windows ARM64, macOS Apple Silicon and Ubuntu 24.04 amd64 installers and `SHA256SUMS.txt` in a draft. Review the draft under **Releases** before publishing. Leave the option unchecked to download the build artifacts without creating a release.
 
 Each release needs a new version in `crates/qrdrop-desktop/Cargo.toml` and its adjacent lockfile. The workflow derives the tag from that version.
 
@@ -59,7 +59,7 @@ Each release needs a new version in `crates/qrdrop-desktop/Cargo.toml` and its a
 
 QRDrop nhận tệp từ điện thoại hoặc máy tính khác qua trình duyệt trong cùng mạng nội bộ. Bật nhận tệp và duyệt thiết bị trên máy tính. QRDrop kiểm tra dữ liệu trước khi lưu và giữ nguyên tệp đã có.
 
-**Bản thử.** QRDrop đang được phát triển. Tải bộ cài tại [QRDrop 2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1).
+**Bản thử.** QRDrop đang được phát triển. Chọn phiên bản QRDrop và bộ cài cho máy của bạn tại [trang phát hành](https://github.com/truongminhkhanng/QRDrop/releases).
 
 ### Mạng nội bộ và chất lượng tệp
 
@@ -99,4 +99,4 @@ Chạy [các lệnh kiểm thử và build](#developer-checks) từ thư mục g
 
 ### Tạo bộ cài trên GitHub
 
-Khi cấu hình đã có trên GitHub, mở **Actions → QRDrop build → Run workflow**, chọn nhánh `main`. Đánh dấu **Create a draft release with the four tested installers** để tạo bản nháp gồm bốn bộ cài cho Windows Intel/AMD 64-bit, Windows ARM64, macOS Apple Silicon và Ubuntu 24.04 amd64, kèm tệp đối chiếu SHA-256. Kiểm tra bản nháp trong **Releases** rồi bấm **Publish release** khi muốn cho mọi người tải. Bỏ trống ô này nếu chỉ cần tải các bộ cài từ kết quả chạy.
+Mở **Actions → QRDrop build → Run workflow**, chọn nhánh `main`. Đánh dấu **Create a draft release with the four tested installers** để tạo bản nháp gồm bốn bộ cài cho Windows Intel/AMD 64-bit, Windows ARM64, macOS Apple Silicon và Ubuntu 24.04 amd64, kèm tệp đối chiếu SHA-256. Kiểm tra bản nháp trong **Releases** rồi bấm **Publish release** khi muốn cho mọi người tải. Bỏ trống ô này nếu chỉ cần tải các bộ cài từ kết quả chạy.
