@@ -6,7 +6,7 @@ QRDrop giúp bạn gửi ảnh, video và thư mục giữa điện thoại và 
 
 ## Tải và cài đặt
 
-Mở [trang phát hành QRDrop](https://github.com/truongminhkhanng/QRDrop/releases), chọn phiên bản QRDrop, rồi mở mục **Assets** để tải bộ cài. Nhãn **Pre-release** cho biết đây là bản thử nghiệm. Các mục **Source code** dành cho người muốn tự biên dịch ứng dụng.
+Mở [trang phát hành QRDrop](https://github.com/truongminhkhanng/QRDrop/releases), chọn bản QRDrop hiện tại, rồi mở mục **Assets** để tải bộ cài. Các mục **Source code** dành cho người muốn tự biên dịch ứng dụng.
 
 | Máy của bạn | Phần cuối tên bộ cài | Cách cài |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Mở [trang phát hành QRDrop](https://github.com/truongminhkhanng/QRDrop/relea
 | Mac dùng chip Apple silicon | `macOS-arm64.dmg` | Mở tệp DMG rồi kéo QRDrop vào Applications. |
 | Ubuntu 24.04, chip Intel hoặc AMD 64-bit | `Ubuntu-amd64.deb` | Mở gói DEB bằng trình cài đặt phần mềm. |
 
-[Bản alpha 1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) có bộ cài Windows x64, macOS arm64 và Ubuntu amd64. Cấu hình trên nhánh `main` bổ sung Windows ARM64. Xem mục **Assets** của từng bản để biết bộ cài có thể tải và đối chiếu mã kiểm tra trong `SHA256SUMS.txt`. Hướng dẫn bên dưới áp dụng cho phiên bản trên `main`.
+Bản phát hành hiện tại có bộ cài Windows x64, Windows ARM64, macOS arm64 và Ubuntu amd64. Xem mục **Assets** để biết các bộ cài có thể tải và đối chiếu mã kiểm tra trong `SHA256SUMS.txt`.
 
 **Tường lửa Windows.** Nếu bộ cài có mục **Allow file transfers on private networks (requires administrator approval)**, hãy giữ dấu chọn và xác nhận khi Windows hỏi quyền quản trị. Thực hiện trên từng máy tính dùng để nhận hoặc chia sẻ tệp. Quy tắc này cho phép các thiết bị cùng mạng con kết nối TCP đến QRDrop trên mạng **Private**. Nếu đã bỏ qua tùy chọn, bạn có thể chạy lại bộ cài.
 

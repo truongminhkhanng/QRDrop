@@ -2,6 +2,7 @@ name: QRDrop build
 on:
   push:
     branches: [main, master, rewrite/rust-native-v2]
+    tags: [qrdrop-v2.0.0]
     paths:
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -262,7 +263,9 @@ jobs:
           if-no-files-found: error
 
   draft-release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_release
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_release) ||
+      (github.event_name == 'push' && github.ref == 'refs/tags/qrdrop-v2.0.0')
     needs: [desktop, fileloft]
     runs-on: ubuntu-24.04
     permissions:
@@ -296,11 +299,12 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/qrdrop-desktop/Cargo.toml", "rb"))["package"]["version"])')
           tag="qrdrop-v$version"
-          existing=$(git ls-remote --tags origin "refs/tags/$tag")
-          if [[ -n "$existing" ]] || gh release view "$tag" >/dev/null 2>&1; then
+          existing=$(git ls-remote origin "refs/tags/$tag^{}" | awk '{print $1}')
+          if [[ ( -n "$existing" && "$existing" != "$GITHUB_SHA" ) ]] || gh release view "$tag" >/dev/null 2>&1; then
             echo "::error::A tag or release already exists for $version. Choose a new desktop version."
             exit 1
           fi
-          flags=(--draft --title "QRDrop $version" --target "$GITHUB_SHA" --generate-notes)
+          flags=(--title "QRDrop $version" --target "$GITHUB_SHA" --generate-notes)
+          if [[ "$GITHUB_REF" != "refs/tags/qrdrop-v2.0.0" ]]; then flags+=(--draft); fi
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$tag" "${flags[@]}" packages/*

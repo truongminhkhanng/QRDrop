@@ -222,11 +222,11 @@ dependencies = [
 
 [[package]]
 name = "qrdrop-core"
-version = "2.0.0-alpha.0"
+version = "2.0.0"
 
 [[package]]
 name = "qrdrop-web"
-version = "2.0.0-alpha.0"
+version = "2.0.0"
 dependencies = [
  "base64",
  "futures-util",

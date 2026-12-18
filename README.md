@@ -6,7 +6,7 @@ Send files between a phone and a computer, or between two computers, on the same
 
 ## Download and install
 
-Open [QRDrop Releases](https://github.com/truongminhkhanng/QRDrop/releases), choose a QRDrop version and expand **Assets**. A version marked **Pre-release** is a test build. Choose the installer for your computer. The source archives are for building the app yourself.
+Open [QRDrop Releases](https://github.com/truongminhkhanng/QRDrop/releases), choose the current QRDrop release and expand **Assets**. Choose the installer for your computer. The source archives are for building the app yourself.
 
 | Computer | Package to look for | Installation |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Open [QRDrop Releases](https://github.com/truongminhkhanng/QRDrop/releases), cho
 | Mac with Apple silicon | `macOS-arm64.dmg` | Open the disk image and drag QRDrop to Applications. |
 | Ubuntu 24.04 on 64-bit Intel or AMD | `Ubuntu-amd64.deb` | Open the downloaded package in the software installer. |
 
-The filenames above show the platform suffix. [Alpha 1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) includes Windows x64, macOS arm64 and Ubuntu amd64. The build on `main` also targets Windows ARM64. Each release lists its available installers and their hashes in `SHA256SUMS.txt`. The instructions below describe the version on `main`.
+The filenames above show the platform suffix. The current release includes Windows x64, Windows ARM64, macOS arm64 and Ubuntu amd64 installers. Each release lists its available installers and their hashes in `SHA256SUMS.txt`.
 
 **Windows firewall.** If the installer offers **Allow file transfers on private networks (requires administrator approval)**, leave it selected and approve the Windows prompt on each computer that will host transfers. The rule allows inbound TCP to the installed QRDrop app from the local subnet on a **Private** network. If you skipped this option, run the installer again.
 

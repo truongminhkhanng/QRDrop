@@ -2700,11 +2700,11 @@ checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
 
 [[package]]
 name = "qrdrop-core"
-version = "2.0.0-alpha.0"
+version = "2.0.0"
 
 [[package]]
 name = "qrdrop-desktop"
-version = "2.0.0-alpha.2"
+version = "2.0.0"
 dependencies = [
  "directories",
  "dunce",
