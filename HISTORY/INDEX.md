@@ -93,3 +93,29 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-06 · Công bố bản thử QRDrop V2 2.0.0-alpha.1 trên GitHub. [Lịch sử](2026-12-06.md#phát-hành-qrdrop-v2-200-alpha1)
 
 2026-12-06: [Đưa QRDrop V2 lên main](2026-12-06.md#đưa-qrdrop-v2-lên-main).
+
+2026-12-06: [Kiểm tra cổng sau khi đưa V2 lên main](2026-12-06.md#kiểm-tra-cổng-sau-khi-đưa-v2-lên-main).
+
+2026-12-07: [Đóng gói QRDrop để chuyển máy](2026-12-07.md#đóng-gói-qrdrop-để-chuyển-máy).
+
+2026-12-17 · [Tích hợp Graphify](2026-12-17.md#tích-hợp-graphify).
+
+2026-12-17 · [Quy tắc viết nội dung cho người dùng cuối](2026-12-17.md#quy-tắc-viết-nội-dung-cho-người-dùng-cuối).
+
+2026-12-17 · [Gỡ QRDrop V1 ở thư mục gốc](2026-12-17.md#gỡ-qrdrop-v1-ở-thư-mục-gốc).
+
+2026-12-17 · [Tích hợp UI/UX Pro Max và định hướng QRDrop V2](2026-12-17.md#tích-hợp-uiux-pro-max-và-định-hướng-qrdrop-v2).
+
+2026-12-17 · [Cài skill Rust Engineering cho QRDrop V2](2026-12-17.md#cài-skill-rust-engineering-cho-qrdrop-v2).
+
+2026-12-17 · [Triển khai bảy đề xuất QRDrop V2](2026-12-17.md#triển-khai-bảy-đề-xuất-qrdrop-v2).
+
+2026-12-17 — [Bàn giao bản thử Windows, 33 kiểm thử đạt và ca gửi tiếp 50 ảnh trên điện thoại thật](2026-12-17.md#ban-giao-windows).
+
+2026-12-18 · [Chỉ dùng QRDrop V2](2026-12-18.md#chỉ-dùng-qrdrop-v2).
+
+2026-12-18 · [Đổi tên dự án thành QRDrop và thêm tùy chọn tường lửa Windows](2026-12-18.md#đổi-tên-dự-án-thành-qrdrop).
+
+2026-12-18 · [Thống nhất tên gói và thư mục dữ liệu QRDrop](2026-12-18.md#tên-gói-và-thư-mục-dữ-liệu).
+
+2026-12-18 · [Chuẩn bị bộ cài đa nền tảng trên GitHub](2026-12-18.md#chuẩn-bị-bộ-cài-đa-nền-tảng-trên-github).

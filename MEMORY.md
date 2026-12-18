@@ -1,33 +1,35 @@
 # Working memory
 
-## QRDrop V2 — active development
+## QRDrop — active development
 
-The user resumed project work on 2026-12-06 through AGENT.md and MEMORY.md. Scope, acceptance, tool/library decisions, and restart details are in [handoff](docs/QRDROP_V2_HANDOFF.md), [sessions](docs/QRDROP_V2_SESSIONS.md), and [device testing](docs/QRDROP_V2_DEVICE_TESTING.md). User approved promoting V2 to `main` and featuring the alpha in README and About. PhoneDrop remains Latest.
+The QRDrop application lives at the repository root. The working checkout is on local `main`. Build, audit and benchmark workflows target the root source tree. Root npm scripts support the optional code index. Project-local Graphify instructions are in AGENTS.md. [Scope and handoff](docs/QRDROP_HANDOFF.md) · [CI and historical measurements](docs/QRDROP_SESSIONS.md) · [Device testing](docs/QRDROP_DEVICE_TESTING.md).
 
-V2 is LAN-only Rust native desktop (eframe/egui) and Rust WASM browser frontend. Strict desktop approval, immutable manifests, bounded chunk/Tus uploads and no-clobber SHA-256 publication apply. Phone → desktop, desktop → phone and desktop → desktop have automated coverage. Desktop receives off by default and supports a remembered default folder plus a session override; outbound sharing does not enable inbound receiving. Folder paths, browser reload resume, native pause/resume, progress, receipts, mDNS, user-initiated update detection and crash-safe staging are implemented. User-facing-copy guidance applies to UI and docs. See history for prior implementation evidence.
+QRDrop is LAN-only Rust native desktop (eframe/egui) and Rust WASM browser frontend. Strict desktop approval, immutable manifests, bounded chunk/Tus uploads and no-clobber SHA-256 publication apply. Phone → desktop, desktop → phone and desktop → desktop have automated coverage. Desktop receives off by default and supports a remembered default folder plus a session override; outbound sharing does not enable inbound receiving. Folder paths, browser reload resume, native pause/resume, progress, receipts, mDNS, user-initiated update detection and crash-safe staging are implemented. See [UI/UX priorities](docs/QRDROP_UI_UX.md) and the Rust and UI skills in AGENT.md. See history for prior implementation evidence.
 
-CI 47514506006 passed all ten jobs, including Chromium and Windows x64/macOS Apple Silicon/Ubuntu x64 packaging, at `d2e6b508e06f`. Installer links in sessions. CI 47513627180 completed 39 benchmark cases. V2 5 GiB took 86.200 s, with 49.981 s upload and 36.218 s verification/save; 1 GiB took 18.519 s, with 7.824 s upload and 10.695 s verification/save. Runner-to-runner variation prevents using separate runs as a controlled speed comparison.
-
-Latest change reads completed Tus chunks in bounded 512 KiB blocks for LAN verification, with a regression check for premature finish. It depends on the pinned FileStorage storage-key format. Local core passed 13 tests. Local Rust integration and TypeScript/codeintel need dependencies unavailable in the shell. Complete real iOS/Android and physical LAN acceptance before calling V2 complete.
-
-## PhoneDrop and earlier QRDrop
-
-PhoneDrop is separate and LAN-only, requires explicit PC approval within 60s, preserves browser-supplied bytes, and must not be opened to the Internet. Latest verified PhoneDrop release is `phonedrop-v1.0.7`, published by CI 46891403073 from `d9cf1a4a47da`; Windows x64 and Ubuntu x86_64 packages passed smoke. Real iPhone picker and original connectivity report remain unverified. Existing standing release policy is in AGENT.md. Released QRDrop V1 is LAN-only; its earlier unreleased Internet relay scope remains separate from V2.
+Latest change reads completed Tus chunks in bounded protocol-sized blocks, preloads two chunks for LAN verification, and includes a regression check for premature finish. Browser resume, disk preflight, ZIP archive and staged progress are implemented. It depends on the pinned FileStorage storage-key format. Windows checkpoint (2026-12-17): 13 core, 9 Tus/LAN unit, 4 transfer and 7 desktop tests passed. The local Windows preview opened and responded. Resume with the physical phone test described in [the Windows handoff](HISTORY/2026-12-17.md#ban-giao-windows). Complete real iOS/Android and physical LAN acceptance before calling device testing complete.
 
 See [History](HISTORY/INDEX.md) for evidence and previous checkpoints.
 
-Receiver change `c4275625aa73` is on the V2 branch. Build 47610037388 passed all ten jobs and generated all three updated test installers. Benchmark 47610037373 passed 39 cases: 5 GiB V1 29.875 s, V2 49.693 s (25.234 s upload, 24.458 s verify/save); 1,000 small files V1 24.286 s, V2 1.380 s. See sessions for artifacts and measurement limits.
+The 2026-12-07 transfer archive preserves the checkout and uncommitted checkpoint notes. See [Mac setup and resume instructions](docs/QRDROP_MAC_START.md) for the alpha installer and rebuild steps.
 
-For a machine transfer, use [Mac setup and resume instructions](docs/QRDROP_V2_MAC_START.md). It covers the tested Apple Silicon DMG and rebuilding from source.
+On the Mac, the ZIP was restored to the development branch at `bf03287525a3`. A local fix embeds Noto Sans for Vietnamese text and includes the OFL notice in installers. The rebuilt Apple Silicon DMG is in `crates/qrdrop-desktop/dist/`. Its checksum, bundled license, main window and Settings were verified. Mac checks passed 13 core, 6 desktop and 11 receiver tests. Windows/Linux packaging for the font fix, physical iOS/Android and desktop LAN acceptance, and further controlled large-file benchmarking are open. Windows local measurements vary with background load, so no fixed speedup is claimed.
 
-On the Mac, the ZIP was restored to the tracked V2 branch at `bf03287525a3`. A local fix embeds Noto Sans for Vietnamese text and includes the OFL notice in installers. The rebuilt Apple Silicon DMG is in `v2/crates/qrdrop-desktop/dist/`. Its checksum, bundled license, main window and Settings were verified. Mac checks passed 13 core, 6 desktop and 11 receiver tests. Windows/Linux packaging for the font fix, physical iOS/Android and desktop LAN acceptance, and further controlled large-file benchmarking are open.
+The user reaffirmed the [QRDrop repository](https://github.com/truongminhkhanng/QRDrop) and the ban on exposing ports to the Internet. The user chose the black-and-white QR and paper-plane image as the new app icon.
 
-The user reaffirmed the [QRDrop repository](https://github.com/truongminhkhanng/QRDrop) and the ban on exposing ports to the Internet. The user chose the black-and-white QR and paper-plane image as the new V2 app icon.
-
-V2 browser uploads require one device approval when the QR link opens. Compare the four-digit code shown on both screens. The approved device can send several sequential batches during a 30-minute session. Each batch pins paths, sizes and SHA-256 digests and gets its own upload grant. Completion/cancellation revokes that grant. The recent-receipts section is hidden. Local Chromium verified reload and two batches on one approval. Physical phone acceptance remains open.
+QRDrop browser uploads require one device approval when the QR link opens. Compare the four-digit code shown on both screens. The approved device can send several sequential batches during a 30-minute session. Each batch pins paths, sizes and SHA-256 digests and gets its own upload grant. Completion/cancellation revokes that grant. The recent-receipts section is hidden. Local Chromium verified reload and two batches on one approval. Physical phone acceptance remains open.
 
 For Mac → another computer, choose the files and copy the download link once staging finishes. The receiver can open it in a same-LAN browser. The Mac DMG also has a separate copy button for the receive link. Browser/native download tests pass on loopback.
 
-V2 remembers the window preset (Gọn, Vừa or Rộng), uses native display scaling and opens the current receive folder from the main window. Resizing and folder opening were verified on Mac.
+QRDrop remembers the window preset (Gọn, Vừa or Rộng), uses native display scaling and opens the current receive folder from the main window. Resizing and folder opening were verified on Mac.
 
-Published [2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) from `0ff4a88`. CI build 47617595260 and audit 47617595294 passed. GitHub asset checksums match. PhoneDrop remains Latest.
+Published [2.0.0-alpha.1](https://github.com/truongminhkhanng/QRDrop/releases/tag/qrdrop-v2.0.0-alpha.1) from `0ff4a88`. CI build 47617595260 and audit 47617595294 passed. GitHub asset checksums match.
+
+Checkpoint 2026-12-18: browser WASM test, Rust tests, Windows release build, Inno Setup installer smoke test and Graphify refresh all pass. Physical iPhone Safari/Android Chrome resume testing remains the final acceptance gap. The new Windows installer is in `crates/qrdrop-desktop/dist/QRDrop-Windows-x64.exe`.
+
+Legacy app cleanup verified locally. The 1 MiB TCP benchmark passed. Codeintel and Graphify were refreshed. See [the cleanup checkpoint](HISTORY/2026-12-18.md).
+
+New installs use QRDrop for desktop settings and cache, and the Ubuntu package is `qrdrop`. Existing settings and staging directories are reused on upgrade. [Naming checkpoint](HISTORY/2026-12-18.md#tên-gói-và-thư-mục-dữ-liệu).
+
+Current Windows installer includes optional, administrator-approved private LAN access. The renamed build passed 34 Rust tests, the Chromium transfer case and a 1 MiB TCP benchmark. Verification with real UAC and physical phones is pending. [Rename and firewall checkpoint](HISTORY/2026-12-18.md#đổi-tên-dự-án-thành-qrdrop).
+
+The local main branch now contains the cross-platform packaging workflow changes for Windows x64, Windows ARM64, macOS Apple Silicon and Ubuntu amd64. Manual dispatch can optionally create a draft release at the Cargo version. Actions have not been run. Publishing to main requires a repository writer. Use a temporary sign-in for this push and skip CI.

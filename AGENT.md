@@ -15,6 +15,9 @@
 Latest user instruction → current source/config/schema/tests → direct runtime/build/test evidence → derived code index → CONFIG → CLAUDE → LONG_TERM_MEMORY → MEMORY → HISTORY. History is past evidence, never current truth. Index/cache is rebuildable and never overrides source.
 
 ## QUY TẮC PHÂN BIỆT VĂN NỘI BỘ VÀ NỘI DUNG CHO NGƯỜI DÙNG
+
+Khi viết hoặc sửa bất kỳ chữ nào người dùng cuối nhìn thấy trong dự án, hãy đọc và áp dụng [user-brief-to-ui-copy](.agents/skills/user-brief-to-ui-copy/SKILL.md), kể cả với mẫu email và hướng dẫn. Quy tắc áp dụng dù người yêu cầu có gọi tên skill hay không.
+
 Lời người dùng trong trao đổi là **brief / yêu cầu nội bộ**: ý tưởng, ví dụ và cách vận hành. KHÔNG mặc định sao chép nguyên văn vào giao diện, placeholder, label, button, tooltip, thông báo, mô tả chức năng, heading hoặc hướng dẫn người dùng cuối.
 
 Phải hiểu mục đích rồi viết thành ngôn ngữ sản phẩm phù hợp. Ví dụ:
@@ -26,15 +29,22 @@ Chỉ giữ nguyên khi user nói rõ “giữ nguyên câu này”, “để đ
 
 ## QRDrop invariants
 - Receiving starts off. Only an explicit desktop action creates a listener; disabling receiving closes it and cleans owned incomplete data while keeping completed files. Refresh creates a new session/QR and revokes the previous session.
-- V1 and PhoneDrop require explicit desktop approval before file bytes are written.
-- QRDrop V2 requires one desktop approval when a device opens the QR link. Compare the four-digit code on both screens. The approved device may send multiple sequential batches within its session. Each batch has an immutable manifest and a separate upload grant, revoked on completion or cancellation.
+- QRDrop requires one desktop approval when a device opens the QR link. Compare the four-digit code on both screens. The approved device may send multiple sequential batches within its session. Each batch has an immutable manifest and a separate upload grant, revoked on completion or cancellation.
 - QR tokens are consumed at valid pairing. API credentials remain necessary. The peer IP is an additional restriction. Keep credentials out of logs, memory, history and indexes.
 - Opaque bytes; no conversion/recompression. Only guarantee the browser-supplied file object, not original Photos resources.
 - HTTP LAN is unencrypted. No claims of protection against LAN interception/MITM.
 - Private selected IPv4 only; no UPnP, relay, cloud transfer or public binding.
 - Bounded chunks/streaming/backpressure; `.part` until verified; never overwrite.
-- Native folder APIs; no shell with user data. Remote pages get no Tauri IPC permissions.
+- Native folder APIs; no shell with user data.
 - Build success is not phone-to-desktop end-to-end evidence. State verification gaps explicitly.
+
+## Rust trong QRDrop
+
+Khi viết, rà soát, gỡ lỗi, kiểm thử hoặc viết tài liệu cho mã Rust trong dự án, áp dụng [rust-engineering](.agents/skills/rust-engineering/SKILL.md). Chọn manifest của crate đang sửa và ưu tiên lệnh trong CI cùng [hướng dẫn kiểm tra](docs/GUIDE.md#developer-checks).
+
+## UI/UX cho QRDrop
+
+Khi thiết kế hoặc rà soát bố cục, tương tác và khả năng tiếp cận trong QRDrop, đọc [ui-ux-pro-max](.agents/skills/ui-ux-pro-max/SKILL.md) và [định hướng UI/UX](docs/QRDROP_UI_UX.md). Đối chiếu gợi ý với luồng gửi, nhận hiện tại và cách triển khai bằng egui và Rust WASM. Áp dụng thêm quy tắc viết nội dung ở trên khi đổi chữ hiển thị.
 
 ## UI micro-change
 Visible element → route/entry → component → applied class/style/token → actual declaration → shared usage/impact → minimal patch → appropriate UI/build verification. A Header-only request must not modify a token used by Button/Footer/Alert.
@@ -43,11 +53,7 @@ Visible element → route/entry → component → applied class/style/token → 
 Meaningful interactions: append `HISTORY/YYYY-MM-DD.md` using the user's timezone (Asia/Ho_Chi_Minh), update `HISTORY/INDEX.md`. Never rewrite past entries. Keep `MEMORY.md` short (maximum ~700 words). Durable decisions include date, status, reason, source. Secret values become `[REDACTED SECRET]` or env variable names.
 
 ## Current commands
-See `README.md` for setup and `tools/codeintel/README.md` for exact graph semantics. Default verification: frontend `npm run build`; hashes `npm run test:hash`; graph `npm run test:codeintel`; mobile API regressions `npm run test:mobile`; backend `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features`; desktop `npm run tauri -- build` on a supported build host. Large-input SHA-256 check is opt-in: `npm run test:hash:large`. Mobile assets must be built before compiling Rust. If dependencies/build output were cleaned to save VPS space, restore with `npm ci` and `npm run build`; don't assume generated files exist.
-
-## PhoneDrop
-
-PhoneDrop is a separate LAN-only app under `phonedrop/`. Receiving starts off and requires approval on the PC before file bytes are written. Preserve all bytes supplied by the phone browser, including image format, dimensions and metadata.
+Run `cargo test --locked --manifest-path Cargo.toml` and `cargo test --locked --manifest-path checks/tus-rs/Cargo.toml` from the root. Follow [the build guide](docs/GUIDE.md#developer-checks) to generate the browser WASM bundle before building the native desktop app. For the optional code index, run `npm ci` and `npm run test:codeintel`. See [tool commands](tools/codeintel/README.md).
 
 - Project planning and model recommendations: `.agent/skills/project-work-router/SKILL.md`.
 - Liquid Glass frontend redesign: `.agent/skills/liquid-glass-web-rebuild/SKILL.md`.

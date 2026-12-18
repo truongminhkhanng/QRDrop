@@ -53,3 +53,9 @@ Never treat graph confidence/history as current source truth. Never say original
 
 - 2026-10-06 22:13 — Confirmed: v1.0.0 is published as a regular/latest release (ID 404865053); native run 37482136952 and publication 37484962550 successful. Tag 2ef17c68da39537f16a7d69fb1152d44d3f55c6c has 54 protected blobs matching application 523b49acfec366390313bfedfda42992f05a5c01. Receiver counts 13 Windows/14 macOS/15 Linux. Installer bytes verified on runner, published digest metadata independently matched, old v0.1.0 retained. Real device/signing/HTTP limits remain explicit. Source: docs/BUILD_STATUS.md and live release/tag/run GETs.
 - 2026-10-06 22:13 — Confirmed: CI-generated code index restored locally after export digest/integrity checks; actual freshness scan reports no source/manifest mismatch. 43 files/819 symbols. No dependency/installers retained on VPS; restore toolchain deps before future verification. Source: publication log and local SQLite/freshness evidence.
+
+- 2026-12-17 — Confirmed. The user retired the root V1/Tauri application. QRDrop development continues in `v2/`. The comparison workflow uses the historical V1 receiver at `0fd5f7e`.
+
+- 2026-12-18 — Confirmed by the owner. Keep QRDrop V2 as the only application in this checkout. Remove PhoneDrop and the root V1 app and their build, release and benchmark paths. The active benchmark measures V2. Historical measurements remain in the session notes. Source: HISTORY/2026-12-18.md.
+
+2026-12-18 — Confirmed by the owner. The product and project folder are named QRDrop. The Cargo workspace, crates, checks and installer sources live at the repository root. Existing installation identifiers, settings, session keys and release tags preserve compatibility. [Rename checkpoint](HISTORY/2026-12-18.md#đổi-tên-dự-án-thành-qrdrop).

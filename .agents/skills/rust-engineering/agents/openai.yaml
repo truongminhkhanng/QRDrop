@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rust Engineering"
+  short_description: "Code and review Rust projects"
+  default_prompt: "Use $rust-engineering for this Rust change."

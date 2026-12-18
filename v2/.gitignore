@@ -1,5 +1,0 @@
-/target/
-/checks/*/target/
-/crates/qrdrop-web/target/
-/crates/qrdrop-desktop/target/
-/crates/qrdrop-web/bundle/

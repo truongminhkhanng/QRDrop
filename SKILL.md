@@ -19,4 +19,4 @@ Trace QR join → attempt/manifest → desktop decision → upload grant → chu
 ## inspect-safe-file-lifecycle
 Trace approved file ID → bounded chunk → rollback/ACK → disk hash → no-clobber publication → recent record → cleanup/journal. Check zero-byte, collisions, traversal, cap directory containment, storage errors and cancellation. Never remove unrelated `.part` files.
 ## prepare-native-test-build
-Build both frontends first. Use committed npm/Cargo lockfiles and Cargo --locked. Run backend tests; compile Tauri on each native runner; retrieve installers from private draft releases (Actions artifacts for PR/public builds); real iPhone/Android LAN test on user's PC. Keep signing secrets outside repo. A successful build doesn't prove device compatibility.
+Run the core and receiver tests, then generate the browser bundle before compiling the native desktop application. Use the locked dependencies and commands in [the build guide](docs/GUIDE.md#developer-checks). For installers use the native jobs in `.github/workflows/qrdrop.yml`. Verify phone transfers on real devices. Keep signing secrets outside the repository.

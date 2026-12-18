@@ -1,0 +1,25 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+main { box-sizing: border-box; width: min(100%, 36rem); padding: 2rem; }
+h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); margin: 0 0 1.5rem; }
+label { display: block; margin-bottom: .5rem; font-weight: 600; }
+input { display: block; font: inherit; max-width: 100%; }
+#status { min-height: 3em; overflow-wrap: anywhere; line-height: 1.5; }
+
+[hidden], #downloads:empty { display: none; }
+#downloads { padding-left: 1.2rem; }
+#downloads li { margin-block: .7rem; overflow-wrap: anywhere; }
+
+#folder-label { margin-top: 1rem; }
+
+button { font: inherit; padding: .5rem .75rem; }
+#send { margin-top: 1rem; }
+#transfer-actions { margin-top: 1rem; }
+
+#pairing { margin-block: 1rem; }
+#pair-label { font-size: 1rem; margin: 0; }
+#pair-code { display: block; font-size: clamp(2.5rem, 15vw, 4rem); letter-spacing: .12em; font-variant-numeric: tabular-nums; }
+#download-all { display: inline-block; padding-block: .75rem; font-weight: 600; }
+#download-all[hidden] { display: none; }
+#progress { font-variant-numeric: tabular-nums; }
+button { min-height: 44px; }

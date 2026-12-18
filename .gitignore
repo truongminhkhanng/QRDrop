@@ -1,8 +1,5 @@
 node_modules/
 dist/
-mobile-dist/
-src-tauri/target/
-src-tauri/gen/
 .agent/*.sqlite*
 .agent/codegraph-state.json
 .env
@@ -14,3 +11,9 @@ src-tauri/gen/
 *.pfx
 .DS_Store
 artifacts/
+/graphify-out/
+/target/
+/checks/*/target/
+/crates/qrdrop-web/target/
+/crates/qrdrop-desktop/target/
+/crates/qrdrop-web/bundle/

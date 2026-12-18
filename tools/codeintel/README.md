@@ -1,6 +1,6 @@
 # QRDrop project-local code intelligence
 
-Node >=24 (already QRDrop's frontend build runtime), the project's TypeScript compiler, and built-in `node:sqlite`. No Python/global npm package, daemon, cloud, telemetry or database server. SQLite cache and JSON state are gitignored; rebuild from project files at any time.
+The optional indexer uses Node >=24, TypeScript and the built-in `node:sqlite` module. No Python/global npm package, daemon, cloud, telemetry or database server. SQLite cache and JSON state are gitignored; rebuild from project files at any time.
 
 ```bash
 npm ci

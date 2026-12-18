@@ -10,7 +10,7 @@ export const SCHEMA = 1;
 export const TOOL_VERSION = '0.1.0';
 const defaultRoot = fileURLToPath(new URL('../../', import.meta.url));
 const extensions = new Set(['.rs','.ts','.tsx','.js','.mjs','.css','.json','.toml','.yml','.yaml','.html']);
-const ignoredDirectories = new Set(['node_modules','target','dist','mobile-dist','.git','.agent','.agents','.codex','.aws','HISTORY','gen','artifacts']);
+const ignoredDirectories = new Set(['node_modules','target','dist','graphify-out','.git','.agent','.agents','.codex','.aws','HISTORY','gen','artifacts']);
 const sensitive = /(^\.env|\.(pem|key|p12|pfx)$|credential|secret|^AGENT|^CLAUDE|^CONFIG\.md|^SKILL|^MEMORY|^LONG_TERM_MEMORY)/i;
 const hash = data => crypto.createHash('sha256').update(data).digest('hex');
 const lineAt = (text, index) => text.slice(0,index).split('\n').length;
@@ -37,7 +37,11 @@ function scan(root) {
   walk(root);
   // Manifest/lock hashes influence freshness without indexing dependency bodies or values.
   const manifests = {};
-  for (const name of ['package.json','package-lock.json','tsconfig.json','src-tauri/Cargo.toml','src-tauri/Cargo.lock','.agent/codegraph-ignore']) {
+  const cargoLocks = [...result.keys()]
+    .filter(file => path.posix.basename(file) === 'Cargo.toml')
+    .sort()
+    .map(file => path.posix.join(path.posix.dirname(file), 'Cargo.lock'));
+  for (const name of ['package.json', 'package-lock.json', 'tsconfig.json', '.agent/codegraph-ignore', ...cargoLocks]) {
     const full = path.join(root,name); manifests[name] = fs.existsSync(full) ? hash(fs.readFileSync(full)) : null;
   }
   return {files:result,manifestHash:hash(JSON.stringify(manifests))};
@@ -219,8 +223,9 @@ export function execute(root,command,query='') {
       for(const edge of related) { affected.add(edge.file); if(edge.target.startsWith('file:')) affected.add(edge.target.slice(5)); const symbol=symbols.find(s=>s.id===edge.target);if(symbol)affected.add(symbol.file); }
       for(const file of affected) reasons.push({file,reason:targetFiles.has(file)?'query match':'relationship hint; verify source'});
       const tests=[...affected].filter(file=>/test|tests|spec/.test(file));
-      if([...affected].some(file=>file.startsWith('src-tauri/src/'))) tests.push('src-tauri/tests/receiver.rs');
-      if([...affected].some(file=>/sha256|hash.worker/.test(file))) tests.push('tools/tests/sha256.test.mjs');
+      if ([...affected].some(file => file.startsWith('checks/tus-rs/src/'))) {
+        tests.push('checks/tus-rs/tests/transfer.rs');
+      }
       return {query,relevantFiles:reasons,relevantSymbols:selected.slice(0,40).map(item=>item.symbol),relationships:related.slice(0,100),routes:symbols.filter(s=>s.kind==='route'&&affected.has(s.file)),tests:[...new Set(tests)],impactHints:['Inspect actual source ranges before editing.','Unresolved call:/import:/style: targets are NOT confirmed relationships.','Rust calls, cross-file JS calls, test hints and global CSS matching are heuristic.','Dynamic className expressions are omitted; use rg and browser inspection.'],confidence:'per-symbol/per-edge; no type-checked Rust call graph'};
     }
     throw new Error(`Unknown command: ${command}`);

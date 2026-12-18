@@ -1,0 +1,306 @@
+name: QRDrop build
+on:
+  push:
+    branches: [main, master, rewrite/rust-native-v2]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'checks/**'
+      - 'packaging/**'
+      - '.github/workflows/qrdrop.yml'
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'checks/**'
+      - 'packaging/**'
+      - '.github/workflows/qrdrop.yml'
+  workflow_dispatch:
+    inputs:
+      draft_release:
+        description: Create a draft release with the four tested installers
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked --all-targets
+      - run: rustup target add wasm32-unknown-unknown --toolchain stable
+      - run: cargo +stable check --locked --target wasm32-unknown-unknown
+
+  fileloft:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: checks/fileloft
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked
+
+  tus-rs:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: checks/tus-rs
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --locked
+      - name: Verify receiving when the destination is full
+        run: |
+          destination=$(mktemp -d)
+          trap 'sudo umount "$destination" && rmdir "$destination"' EXIT
+          sudo mount -t tmpfs -o size=4M,mode=1777 tmpfs "$destination"
+          QRDROP_FULL_DISK_MOUNT="$destination" cargo +stable test --locked --lib publish::tests::full_destination_does_not_publish_partial_file -- --ignored --exact
+          QRDROP_FULL_DISK_MOUNT="$destination" cargo +stable test --locked --lib lan::tests::full_destination_rejects_manifest_before_upload -- --ignored --exact
+
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: crates/qrdrop-web
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup target add wasm32-unknown-unknown --toolchain stable
+      - run: cargo +stable build --locked --release --target wasm32-unknown-unknown
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ hashFiles('crates/qrdrop-web/Cargo.lock') }}
+      - name: Generate browser bundle
+        run: |
+          wasm_bindgen_version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
+          test -n "$wasm_bindgen_version"
+          if ! wasm-bindgen --version 2>/dev/null | grep -Fx "wasm-bindgen $wasm_bindgen_version"; then
+            cargo +stable install wasm-bindgen-cli --version "$wasm_bindgen_version" --locked
+          fi
+          wasm-bindgen --target web --out-dir bundle target/wasm32-unknown-unknown/release/qrdrop_web.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-web
+          path: crates/qrdrop-web/bundle/
+          if-no-files-found: error
+
+  browser:
+    needs: web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qrdrop-web
+          path: crates/qrdrop-web/bundle
+      - run: rustup toolchain install stable --profile minimal
+      - name: Send and download files with the real WASM page
+        env:
+          QRDROP_WEB_BUNDLE: ${{ github.workspace }}/crates/qrdrop-web/bundle
+        run: cargo +stable test --locked --manifest-path checks/tus-rs/Cargo.toml --lib wasm_browser_upload_and_download -- --ignored --nocapture
+
+  desktop:
+    needs: [web, browser, tus-rs, core]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: crates/qrdrop-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: qrdrop-web
+          path: crates/qrdrop-web/bundle
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libegl1-mesa-dev xvfb xdotool imagemagick
+      - if: matrix.os == 'windows-11-arm'
+        run: rustup set default-host aarch64-pc-windows-msvc
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable build --locked --release
+      - run: cargo +stable test --locked --release
+      - name: Read desktop package version
+        shell: pwsh
+        run: |
+          $metadata = cargo +stable metadata --locked --no-deps --format-version 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @((ConvertFrom-Json -InputObject $metadata).packages | Where-Object { $_.name -eq 'qrdrop-desktop' })
+          if ($version.Count -ne 1) { throw 'Expected one desktop package.' }
+          "QRDROP_PACKAGE_VERSION=$($version[0].version)" >> $env:GITHUB_ENV
+      - if: runner.os == 'Linux'
+        name: Build and install Ubuntu package
+        run: |
+          bash ../../packaging/linux.sh target/release/qrdrop-desktop dist "$QRDROP_PACKAGE_VERSION"
+          sudo apt-get install -y ./dist/QRDrop-Ubuntu-amd64.deb
+      - if: runner.os == 'Linux'
+        name: Launch native desktop and capture receive-off window
+        shell: bash
+        run: |
+          mkdir -p smoke
+          xvfb-run -a -s '-screen 0 1280x1024x24' bash -euc '
+            started_ns=$(date +%s%N)
+            /usr/bin/qrdrop &
+            app_pid=$!
+            trap "kill $app_pid 2>/dev/null || true" EXIT
+            for _ in {1..200}; do
+              window=$(xdotool search --onlyvisible --name "^QRDrop$" | head -n 1 || true)
+              if [[ -n "$window" ]]; then
+                visible_ns=$(date +%s%N)
+                {
+                  printf "time_to_visible_window_ms=%d\n" "$(( (visible_ns - started_ns) / 1000000 ))"
+                  printf "window_poll_interval_ms=50\n"
+                  awk "/^VmRSS:|^VmHWM:/" "/proc/$app_pid/status"
+                  printf "clock_ticks_per_second=%s\n" "$(getconf CLK_TCK)"
+                  awk "{print \"process_user_ticks=\" \$14; print \"process_system_ticks=\" \$15}" "/proc/$app_pid/stat"
+                } > smoke/startup.txt
+                cat smoke/startup.txt
+                sleep 1
+                import -window "$window" smoke/desktop.png
+                test -s smoke/desktop.png
+                exit 0
+              fi
+              kill -0 "$app_pid"
+              sleep 0.05
+            done
+            exit 1
+          '
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-desktop-smoke-linux
+          path: crates/qrdrop-desktop/smoke/
+      - if: runner.os == 'Windows'
+        name: Build and test Windows installer
+        shell: pwsh
+        run: |
+          $locations = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          $compiler = $locations | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (!$compiler) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $compiler = $locations | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          }
+          if (!$compiler) { throw "Inno Setup compiler was not found." }
+          $dist = Join-Path $PWD "dist"
+          $binary = Join-Path $PWD "target/release/qrdrop-desktop.exe"
+          $appArch = $env:RUNNER_ARCH.ToLowerInvariant()
+          $machines = @{ x64 = 0x8664; arm64 = 0xAA64 }
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($binary))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadInt32()
+            if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machines[$appArch]) {
+              throw "Expected a Windows $appArch executable."
+            }
+          } finally { $reader.Dispose() }
+          & $compiler "/DBinary=$binary" "/DAppSemVer=$env:QRDROP_PACKAGE_VERSION" "/DAppArch=$appArch" "/O$dist" "../../packaging/windows.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $smoke = Join-Path $env:RUNNER_TEMP "QRDrop-install-smoke"
+          $setup = Join-Path $dist "QRDrop-Windows-$appArch.exe"
+          $exe = Join-Path $smoke "QRDrop.exe"
+          $argsInstall = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", ('/DIR="{0}"' -f $smoke))
+          $firewall = New-Object -ComObject HNetCfg.FwPolicy2
+          function Get-InstallRules {
+            $firewall.Rules | Where-Object { $_.ApplicationName -eq $exe -and $_.Name -like "QRDrop LAN TCP (*)" }
+          }
+          $install = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList $argsInstall
+          if ($install.ExitCode -ne 0 -or !(Test-Path $exe)) { throw "Install smoke failed." }
+          if ((Get-FileHash $binary).Hash -ne (Get-FileHash $exe).Hash) { throw "Installed executable mismatch." }
+          if (@(Get-InstallRules).Count -ne 0) { throw "Unexpected firewall change during silent install." }
+          foreach ($attempt in 1..2) {
+            $install = Start-Process -Wait -PassThru -FilePath $setup -ArgumentList ($argsInstall + "/ALLOWLAN=1" + "/TASKS=lanfirewall")
+            $rules = @(Get-InstallRules)
+            if ($install.ExitCode -ne 0 -or $rules.Count -ne 1) { throw "Expected one QRDrop LAN rule." }
+            $rule = $rules[0]
+            if (!$rule.Enabled -or $rule.Direction -ne 1 -or $rule.Action -ne 1 -or $rule.Protocol -ne 6 -or $rule.Profiles -ne 2 -or $rule.RemoteAddresses -ne 'LocalSubnet') { throw "Unexpected LAN rule scope." }
+          }
+          $uninstall = Start-Process -Wait -PassThru -FilePath (Join-Path $smoke "unins000.exe") -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
+          if ($uninstall.ExitCode -ne 0 -or @(Get-InstallRules).Count -ne 0) { throw "Uninstall left a QRDrop LAN rule." }
+      - if: runner.os == 'macOS'
+        name: Build and test macOS disk image
+        run: |
+          lipo target/release/qrdrop-desktop -verify_arch arm64
+          bash ../../packaging/macos.sh target/release/qrdrop-desktop dist "$QRDROP_PACKAGE_VERSION"
+      - name: Record installer SHA-256
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe', '.dmg', '.deb' })
+          if ($installers.Count -ne 1) { throw "Expected one installer for this platform." }
+          $installer = $installers[0]
+          $sha256 = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha256  $($installer.Name)" | Set-Content -LiteralPath "dist/SHA256SUMS.txt" -Encoding utf8NoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-installer-${{ matrix.os }}
+          path: crates/qrdrop-desktop/dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qrdrop-desktop-${{ matrix.os }}
+          path: |
+            crates/qrdrop-desktop/target/release/qrdrop-desktop
+            crates/qrdrop-desktop/target/release/qrdrop-desktop.exe
+          if-no-files-found: error
+
+  draft-release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_release
+    needs: [desktop, fileloft]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: qrdrop-draft-release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: qrdrop-installer-*
+          path: artifacts
+      - name: Verify all four installers and collect their checksums
+        shell: bash
+        run: |
+          mkdir packages
+          for installer in QRDrop-Windows-x64.exe QRDrop-Windows-arm64.exe QRDrop-macOS-arm64.dmg QRDrop-Ubuntu-amd64.deb; do
+            matches=(artifacts/*/"$installer")
+            if [[ ${#matches[@]} != 1 || ! -s "${matches[0]}" ]]; then
+              echo "::error::Expected one nonempty $installer"
+              exit 1
+            fi
+            checksum=$(sha256sum --binary "${matches[0]}")
+            printf '%s  %s\n' "${checksum%% *}" "$installer" | diff --strip-trailing-cr - "$(dirname "${matches[0]}")/SHA256SUMS.txt"
+            cp "${matches[0]}" packages/
+          done
+          (cd packages && sha256sum --binary QRDrop-* > SHA256SUMS.txt)
+      - name: Create a draft for the desktop package version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/qrdrop-desktop/Cargo.toml", "rb"))["package"]["version"])')
+          tag="qrdrop-v$version"
+          existing=$(git ls-remote --tags origin "refs/tags/$tag")
+          if [[ -n "$existing" ]] || gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::A tag or release already exists for $version. Choose a new desktop version."
+            exit 1
+          fi
+          flags=(--draft --title "QRDrop $version" --target "$GITHUB_SHA" --generate-notes)
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$tag" "${flags[@]}" packages/*
