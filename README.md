@@ -26,7 +26,9 @@ The filenames above show the platform suffix. The current release includes Windo
 3. Compare the four digits on both screens. If they match, select **Cho phép kết nối** (Allow connection) on the computer.
 4. In the browser, choose files and select **Gửi tệp** (Send files). At 100%, keep the page open while the computer verifies and saves the files. Wait for the saved confirmation before closing it.
 
-You can send another batch from the same page during the 30-minute approved session. The receiver checks space on the temporary and destination drives before the upload, verifies file sizes and SHA-256 before confirming a save, and preserves existing files with the same name.
+During a transfer, select more files or a folder and choose **Thêm vào hàng chờ** (Add to queue). Keep the page open. Each batch starts in order after the computer confirms it saved the previous one. If the connection drops, reconnect and choose **Gửi tiếp** (Resume). Queued selections stay in the open tab during the 30-minute approved session.
+
+The receiver checks space on the temporary and destination drives before the upload, verifies file sizes and SHA-256 before confirming a save, and preserves existing files with the same name.
 
 ## Share files from your computer
 

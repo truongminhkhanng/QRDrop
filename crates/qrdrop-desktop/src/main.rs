@@ -22,6 +22,7 @@ fn main() -> eframe::Result {
     }
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png"))
         .expect("QRDrop application icon must be a valid PNG");
+    let logo = ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
     let settings = Settings::open();
     let window_size = settings.window_size();
     let options = eframe::NativeOptions {
@@ -36,7 +37,7 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |context| {
             context.egui_ctx.set_fonts(desktop_fonts());
-            Ok(Box::new(Desktop::new(&context.egui_ctx, settings, window_size)))
+            Ok(Box::new(Desktop::new(&context.egui_ctx, settings, window_size, logo)))
         }),
     )
 }
@@ -57,6 +58,7 @@ fn desktop_fonts() -> egui::FontDefinitions {
 }
 
 struct Desktop {
+    logo: TextureHandle,
     addresses: Vec<Ipv4Addr>,
     address: Option<Ipv4Addr>,
     folder: Option<PathBuf>,
@@ -87,7 +89,8 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(context: &egui::Context, settings: Settings, window_size: WindowSize) -> Self {
+    fn new(context: &egui::Context, settings: Settings, window_size: WindowSize, logo: ColorImage) -> Self {
+        let logo = context.load_texture("app-logo", logo, egui::TextureOptions::LINEAR);
         let addresses = lan_addresses();
         let default_folder = settings.default_folder();
         let (commands, command_rx) = mpsc::unbounded_channel();
@@ -95,6 +98,7 @@ impl Desktop {
         let context = context.clone();
         let worker = std::thread::spawn(move || receiver::run(command_rx, event_tx, context));
         Self {
+            logo,
             address: addresses.first().copied(),
             addresses,
             folder: default_folder.clone(),
@@ -247,8 +251,13 @@ impl eframe::App for Desktop {
         });
 
         egui::CentralPanel::default().show(context, |ui| {
-            ui.heading("QRDrop");
-            ui.label("Mạng nội bộ");
+            ui.horizontal(|ui| {
+                ui.image((self.logo.id(), egui::vec2(40.0, 40.0)));
+                ui.vertical(|ui| {
+                    ui.heading("QRDrop");
+                    ui.label("Mạng nội bộ");
+                });
+            });
             ui.add_space(10.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 egui::Frame::group(ui.style()).show(ui, |ui| {

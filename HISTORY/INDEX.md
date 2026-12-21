@@ -121,3 +121,9 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-18 · [Chuẩn bị bộ cài đa nền tảng trên GitHub](2026-12-18.md#chuẩn-bị-bộ-cài-đa-nền-tảng-trên-github).
 
 2026-12-18 · [README song ngữ cho QRDrop](2026-12-18.md#readme-song-ngữ-cho-qrdrop).
+
+2026-12-21 · [Hàng chờ gửi và logo QRDrop](2026-12-21.md).
+
+2026-12-21 · [Khôi phục lượt gửi đang đứng ở 5%](2026-12-21.md#khôi-phục-lượt-gửi-đang-đứng-ở-5).
+
+2026-12-21 · [Biểu tượng Windows](2026-12-21.md#biểu-tượng-windows).

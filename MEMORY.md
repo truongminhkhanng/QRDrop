@@ -33,3 +33,9 @@ New installs use QRDrop for desktop settings and cache, and the Ubuntu package i
 Current Windows installer includes optional, administrator-approved private LAN access. The renamed build passed 34 Rust tests, the Chromium transfer case and a 1 MiB TCP benchmark. Verification with real UAC and physical phones is pending. [Rename and firewall checkpoint](HISTORY/2026-12-18.md#đổi-tên-dự-án-thành-qrdrop).
 
 GitHub main includes the four-platform release workflow. The bilingual READMEs describe installation, pairing, sharing, recovery and building from source. Check GitHub Releases for published installers and GitHub Actions for the current build status.
+
+The open browser tab can queue additional batches during a transfer and drains them in order after save confirmation. [Queue and logo verification](HISTORY/2026-12-21.md).
+
+Browser uploads bound file reads and transfer requests, then retry from the receiver's offset with smaller PATCH bodies. A stalled 40 MiB transfer resumed in Chromium. Physical phone verification is pending. [Upload recovery](HISTORY/2026-12-21.md#khôi-phục-lượt-gửi-đang-đứng-ở-5).
+
+The Windows desktop build embeds the app icon. Setup and its Start shortcut use the same multi-resolution ICO. [Windows packaging verification](HISTORY/2026-12-21.md#biểu-tượng-windows).

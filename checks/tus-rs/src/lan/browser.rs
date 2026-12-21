@@ -147,6 +147,7 @@ async fn wasm_browser_upload_and_download() {
     browser.visit(&server.qr_url().await.unwrap()).await;
     browser.wait_for("request device approval", "return /^\\d{4}$/.test(document.querySelector('#pair-code')?.textContent) && !document.querySelector('#pairing').hidden").await;
     assert_eq!(browser.script("return document.querySelector('#files').disabled").await, Value::Bool(true));
+    assert_eq!(browser.script("return document.querySelector('header img').naturalWidth").await, json!(256));
     assert!(server.active_batch_size().await.is_none());
     let Some(DeviceApproval::Pending { code, .. }) = server.device_approval().await else {
         panic!("the desktop should display the device request");
@@ -164,11 +165,16 @@ async fn wasm_browser_upload_and_download() {
     browser.wait_for("add file locally", "return !document.querySelector('#send').disabled").await;
     assert!(server.active_batch_size().await.is_none());
     assert_eq!(browser.script("return window.fileReads").await, json!(0));
-    browser.script("Blob.prototype.arrayBuffer = () => new Promise(() => {});").await;
+    browser.script(r#"
+        const timer = window.setTimeout.bind(window);
+        window.setTimeout = (cb, ms, ...args) => timer(cb, ms === 30000 ? 800 : ms, ...args);
+        Blob.prototype.arrayBuffer = () => new Promise(() => {});
+    "#).await;
     browser.click("#send").await;
     browser.wait_for("prepare immediately after send", "return document.querySelector('#status').textContent.startsWith('Đang chuẩn bị tệp')").await;
     assert_eq!(server.active_batch_size().await, Some(1));
     assert!(!incoming.join("fixture.dng").exists());
+    browser.wait_for("offer resume after a stalled file read", "return document.querySelector('#status').textContent.includes('Chưa đọc được tệp') && !document.querySelector('#send').disabled && document.querySelector('#send').textContent === 'Gửi tiếp'").await;
 
     browser.script("setTimeout(() => location.reload(), 0); return true").await;
     browser.wait_for("restore active transfer after reload", "return document.querySelector('#status').textContent.startsWith('Chọn lại đúng')").await;
@@ -202,14 +208,21 @@ async fn wasm_browser_upload_and_download() {
         window.interrupt = true;
         window.spaceWarning = true;
         window.dropJoin = true;
+        window.holdAlbum = true;
+        window.queuedJoins = [];
         window.fetch = async request => {
             const path = new URL(request.url).pathname;
+            if (path === '/api/join') {
+                const [first] = await request.clone().json();
+                if (first.path.startsWith('queued-')) window.queuedJoins.push(first.path);
+            }
             if (path === '/api/join' && window.spaceWarning) {
                 window.spaceWarning = false;
                 return new Response(null, {status: 507});
             }
             if (window.offline) throw new TypeError('offline');
-            if (path === '/api/complete') {
+            if (path === '/api/complete' && window.holdAlbum) {
+                window.holdAlbum = false;
                 await new Promise(resolve => { window.confirmSave = resolve; });
             }
             const response = await send(request);
@@ -230,18 +243,84 @@ async fn wasm_browser_upload_and_download() {
     browser.click("#send").await;
     browser.wait_for("recover lost join response", "return !window.dropJoin && !document.querySelector('#send').disabled && document.querySelector('#send').textContent === 'Gửi tiếp'").await;
     browser.click("#send").await;
-    browser.wait_for("retain 50 files after exhausted retries", "return window.offline && !document.querySelector('#send').disabled && document.querySelector('#send').textContent === 'Gửi tiếp' && document.querySelector('#files').files.length === 50").await;
+    browser.wait_for("retain 50 files after exhausted retries", "return window.offline && !document.querySelector('#send').disabled && document.querySelector('#send').textContent === 'Gửi tiếp' && document.querySelector('#queue-info').textContent.includes('50 tệp')").await;
     assert_eq!(browser.script("return window.patched.size > 0 && window.patched.size < 50").await, json!(true));
+    let queued_one = workspace.path().join("queued-one.txt");
+    std::fs::write(&queued_one, b"after the album").unwrap();
+    browser.upload(&queued_one).await;
+    browser.click("#enqueue").await;
+    assert_eq!(browser.script("return document.querySelector('#queue-info').textContent.includes('1 lượt gửi, 1 tệp') && window.queuedJoins.length === 0").await, json!(true));
     browser.script("window.offline = false; window.interrupt = false").await;
     browser.click("#send").await;
     browser.wait_for("await receiver confirmation", "return !!window.confirmSave && document.querySelector('#status').textContent.includes('đang kiểm tra và lưu')").await;
+    let queued_two = workspace.path().join("queued-two.txt");
+    std::fs::write(&queued_two, b"last batch").unwrap();
+    browser.upload(&queued_two).await;
+    browser.click("#enqueue").await;
+    assert_eq!(browser.script("return document.querySelector('#queue-info').textContent").await, json!("Đang chờ: 2 lượt gửi, 2 tệp."));
+    assert_eq!(browser.script("return [window.queuedJoins.length, window.patched.size, window.duplicate, document.documentElement.scrollWidth]").await,
+        json!([0, 50, false, 320]));
     browser.script("window.confirmSave()").await;
     browser.wait_for("resume album in one click", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
-    assert_eq!(browser.script("return window.patched.size === 50 && !window.duplicate").await, json!(true));
+    assert_eq!(browser.script("return window.queuedJoins").await, json!(["queued-one.txt", "queued-two.txt"]));
+    assert_eq!(browser.script("return document.querySelector('#queue-info').textContent === '' && !window.duplicate").await, json!(true));
+    assert_eq!(std::fs::read(incoming.join("queued-one.txt")).unwrap(), b"after the album");
+    assert_eq!(std::fs::read(incoming.join("queued-two.txt")).unwrap(), b"last batch");
     for i in 0..50 {
         assert_eq!(std::fs::read_to_string(incoming.join(format!("photo-{i}.jpg"))).unwrap(), i.to_string());
     }
-    assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 52);
+    assert_eq!(std::fs::read_dir(&incoming).unwrap().count(), 54);
+
+    browser.script("setTimeout(() => location.reload(), 0)").await;
+    browser.wait_for("open a fresh upload page", "return !document.querySelector('#files').disabled").await;
+    let large = workspace.path().join("large.bin");
+    let large_data: Vec<_> = (0..40 * 1024 * 1024).map(|n| (n % 251) as u8).collect();
+    std::fs::write(&large, &large_data).unwrap();
+    browser.script(r#"
+        const send = window.fetch.bind(window);
+        const timer = window.setTimeout.bind(window);
+        window.setTimeout = (cb, ms, ...args) => timer(cb, ms === 30000 ? 800 : ms, ...args);
+        const written = new Set();
+        window.uploadFault = { blocked: false, aborts: 0, duplicate: false, slowPath: null, partial: false };
+        const fault = window.uploadFault;
+        function hang(request) {
+            return new Promise((_, reject) => {
+                const aborted = () => { fault.aborts++; reject(new DOMException('aborted', 'AbortError')); };
+                if (request.signal.aborted) aborted();
+                else request.signal.addEventListener('abort', aborted, {once:true});
+            });
+        }
+        window.fetch = async request => {
+            const path = new URL(request.url).pathname;
+            if (fault.blocked && path === '/files') return hang(request);
+            if (fault.slowPath === 'next' && request.method === 'PATCH') fault.slowPath = path;
+            if (request.method === 'PATCH' && path === fault.slowPath) {
+                const bytes = await request.clone().arrayBuffer();
+                if (bytes.byteLength > 1024 * 1024) return new Response(null, {status:408});
+            }
+            const response = await send(request);
+            if (request.method === 'PATCH' && response.status === 204) {
+                const offset = request.headers.get('Upload-Offset');
+                const part = path + ':' + offset;
+                if (written.has(part)) fault.duplicate = true;
+                written.add(part);
+                if (path === fault.slowPath && Number(offset) > 0) fault.partial = true;
+                if (written.size === 1) fault.blocked = true;
+                else if (fault.blocked) return hang(request);
+            }
+            return response;
+        };
+    "#).await;
+    browser.upload(&large).await;
+    browser.click("#send").await;
+    browser.wait_for("stall after the first 2 MiB", "return window.uploadFault.blocked && document.querySelector('#progress').textContent.startsWith('Đã gửi 5%')").await;
+    browser.wait_for("offer resume after unresponsive requests", "return !document.querySelector('#send').disabled && document.querySelector('#send').textContent === 'Gửi tiếp'").await;
+    assert_eq!(browser.script("return window.uploadFault.aborts > 0").await, json!(true));
+    browser.script("window.uploadFault.blocked = false; window.uploadFault.slowPath = 'next'").await;
+    browser.click("#send").await;
+    browser.wait_for("finish interrupted disk-backed file", "return document.querySelector('#status').textContent.startsWith('Đã lưu tất cả tệp')").await;
+    assert_eq!(browser.script("return window.uploadFault.partial && !window.uploadFault.duplicate").await, json!(true));
+    assert_eq!(std::fs::read(incoming.join("large.bin")).unwrap(), large_data);
 
     let album = workspace.path().join("thư-mục");
     std::fs::create_dir(&album).unwrap();

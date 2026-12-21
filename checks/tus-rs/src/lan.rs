@@ -550,14 +550,16 @@ fn web_routes(web: WebAssets) -> Router {
     const INDEX: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/index.html");
     const STYLE: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/style.css");
     const START: &[u8] = include_bytes!("../../../crates/qrdrop-web/static/start.js");
+    const LOGO: &[u8] = include_bytes!("../../../crates/qrdrop-desktop/assets/icon-256.png");
     let html = [
         (CONTENT_TYPE, "text/html; charset=utf-8"),
         (axum::http::header::CONTENT_SECURITY_POLICY,
-         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"),
+         "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"),
     ];
     Router::new()
         .route("/", get(move || async move { (html, INDEX).into_response() }))
         .route("/assets/style.css", get(|| async { ([(CONTENT_TYPE, "text/css")], STYLE) }))
+        .route("/assets/logo.png", get(|| async { ([(CONTENT_TYPE, "image/png")], LOGO) }))
         .route("/assets/start.js", get(|| async { ([(CONTENT_TYPE, "text/javascript")], START) }))
         .route("/assets/qrdrop_web.js", get(move || async move { ([(CONTENT_TYPE, "text/javascript")], web.module) }))
         .route("/assets/qrdrop_web_bg.wasm", get(move || async move { ([(CONTENT_TYPE, "application/wasm")], web.wasm) }))

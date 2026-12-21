@@ -1,7 +1,9 @@
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
+body { margin: 0; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
 main { box-sizing: border-box; width: min(100%, 36rem); padding: 2rem; }
-h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); margin: 0 0 1.5rem; }
+header { display: flex; align-items: center; gap: .75rem; margin-bottom: 1.5rem; }
+header img { flex: none; }
+h1 { font-size: clamp(1.5rem, 5vw, 2.2rem); margin: 0; }
 label { display: block; margin-bottom: .5rem; font-weight: 600; }
 input { display: block; font: inherit; max-width: 100%; }
 #status { min-height: 3em; overflow-wrap: anywhere; line-height: 1.5; }
@@ -13,7 +15,8 @@ input { display: block; font: inherit; max-width: 100%; }
 #folder-label { margin-top: 1rem; }
 
 button { font: inherit; padding: .5rem .75rem; }
-#send { margin-top: 1rem; }
+#send, #enqueue { margin-top: 1rem; }
+#selection-info:empty, #queue-info:empty { margin: 0; }
 #transfer-actions { margin-top: 1rem; }
 
 #pairing { margin-block: 1rem; }

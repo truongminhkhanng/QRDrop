@@ -2,7 +2,7 @@
 
 Mở thư mục gốc đã giải nén trong trình soạn thảo hoặc Codex. Để tiếp tục cùng agent, gửi yêu cầu sau.
 
-> Đọc @AGENT.md và @MEMORY.md trước, sau đó đọc @docs/QRDROP_HANDOFF.md. Tiếp tục QRDrop trên nhánh rewrite/rust-native-v2 từ checkpoint đã lưu. Xem docs/QRDROP_SESSIONS.md để biết kết quả CI và benchmark. Dùng docs/QRDROP_DEVICE_TESTING.md để nghiệm thu thiết bị thật. Chỉ dùng trong LAN. Không mở cổng ra Internet, dùng relay hay tunnel.
+> Đọc @AGENT.md và @MEMORY.md trước, sau đó đọc @docs/QRDROP_HANDOFF.md. Tiếp tục QRDrop trên nhánh main từ checkpoint đã lưu. Xem docs/QRDROP_SESSIONS.md để biết kết quả CI và benchmark. Dùng docs/QRDROP_DEVICE_TESTING.md để nghiệm thu thiết bị thật. Chỉ dùng trong LAN. Không mở cổng ra Internet, dùng relay hay tunnel.
 
 ## Chạy bản thử đã build
 
@@ -37,10 +37,10 @@ Sau khi sửa phần desktop, chạy lại lệnh `cargo +stable run` ở cuối
 
 ## Tiếp tục với lịch sử Git
 
-Gói chuyển máy ngày 2026-12-07 chứa cả thư mục `.git`. Sau khi giải nén, chạy `git status` để xem nhánh và ghi chép checkpoint đã lưu tại máy cũ. Nếu bắt đầu trực tiếp từ GitHub, clone nhánh làm việc bằng lệnh dưới đây. Bản clone từ GitHub không có các ghi chép chưa commit trong gói chuyển máy.
+Khi mở bản bàn giao, chạy `git status -sb` để kiểm tra nhánh `main`. Nếu lấy dự án trực tiếp từ GitHub, dùng lệnh dưới đây.
 
 ```sh
-git clone --branch rewrite/rust-native-v2 https://github.com/truongminhkhanng/QRDrop.git QRDrop
+git clone --branch main https://github.com/truongminhkhanng/QRDrop.git QRDrop
 cd QRDrop
 ```
 

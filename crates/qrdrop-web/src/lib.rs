@@ -1,3 +1,6 @@
+mod sender;
+mod upload_io;
+
 use std::{cell::{Cell, RefCell}, num::NonZeroU32, ops::Range, rc::Rc};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,7 +11,7 @@ use qrdrop_core::{BENCHMARK_CHUNK_SIZES, ChunkLayout, MIB, TransferWindow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
-use wasm_bindgen_futures::{JsFuture, spawn_local};
+use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, Element, File, HtmlButtonElement, HtmlInputElement};
 
 const PROTOCOL: &str = "1.0.0";
@@ -236,13 +239,10 @@ pub fn start() -> std::result::Result<(), JsValue> {
             "Chọn các tệp bạn muốn gửi."
         }));
         controls.state.resume.replace(previous);
-        let selection = Rc::new(RefCell::new(Vec::new()));
-        let binding = bind_picker(&input, &folder, &status, &send_button, selection.clone())
-            .and_then(|()| bind_picker(&folder, &input, &status, &send_button, selection.clone()))
-            .and_then(|()| bind_send(
-                &input, &folder, &status, &send_button, &join, device_ticket,
-                folder_supported, selection, controls,
-            ));
+        let binding = sender::BatchSender::bind(
+            &document, input.clone(), folder.clone(), status.clone(), send_button.clone(),
+            join, device_ticket, controls,
+        );
         if binding.is_err() {
             status.set_text_content(Some(&render_error()));
             return;
@@ -260,127 +260,6 @@ fn hide_picker(document: &web_sys::Document, input: &HtmlInputElement, label_id:
     if let Some(label) = document.get_element_by_id(label_id) {
         let _ = label.set_attribute("hidden", "");
     }
-}
-
-fn bind_picker(
-    input: &HtmlInputElement,
-    other: &HtmlInputElement,
-    status: &Element,
-    button: &HtmlButtonElement,
-    selection: Rc<RefCell<Vec<File>>>,
-) -> std::result::Result<(), JsValue> {
-    let callback = {
-        let input = input.clone();
-        let other = other.clone();
-        let status = status.clone();
-        let button = button.clone();
-        wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-            let Some(selected) = input.files() else { return };
-            if selected.length() == 0 {
-                return;
-            }
-            let files: Vec<_> = (0..selected.length()).filter_map(|index| selected.get(index)).collect();
-            let count = files.len();
-            if count == 0 {
-                return;
-            }
-            selection.replace(files);
-            other.set_value("");
-            button.set_text_content(Some("Gửi tệp"));
-            button.set_disabled(false);
-            status.set_text_content(Some(&format!("Đã chọn {count} tệp.")));
-        })
-    };
-    input.add_event_listener_with_callback("change", callback.as_ref().unchecked_ref())?;
-    callback.forget();
-    Ok(())
-}
-
-fn bind_send(
-    input: &HtmlInputElement,
-    folder: &HtmlInputElement,
-    status: &Element,
-    send_button: &HtmlButtonElement,
-    join: &str,
-    device_ticket: String,
-    folder_supported: bool,
-    selection: Rc<RefCell<Vec<File>>>,
-    controls: Rc<Controls>,
-) -> std::result::Result<(), JsValue> {
-    let callback = {
-        let input = input.clone();
-        let folder = folder.clone();
-        let status = status.clone();
-        let button = send_button.clone();
-        let join = join.to_owned();
-        wasm_bindgen::closure::Closure::<dyn FnMut()>::new(move || {
-            let files = selection.borrow().clone();
-            if files.is_empty() {
-                return;
-            }
-            button.set_disabled(true);
-            input.set_disabled(true);
-            folder.set_disabled(true);
-            controls.begin();
-            status.set_text_content(Some("Đang gửi yêu cầu đến máy tính…"));
-            let status = status.clone();
-            let join = join.clone();
-            let device_ticket = device_ticket.clone();
-            let input = input.clone();
-            let folder = folder.clone();
-            let controls = controls.clone();
-            let selection = selection.clone();
-            let button = button.clone();
-            spawn_local(async move {
-                let result = send(files, &join, &device_ticket, &status, &controls.state).await;
-                let ticket = controls.state.ticket.take();
-                let retry = matches!(&result, Err(SendError::Retry(_))) && !controls.state.cancelled.get();
-                if controls.state.cancelled.get() {
-                    let confirmed = if let Some(ticket) = &ticket {
-                        Request::post("/api/cancel")
-                            .header("Authorization", &format!("Bearer {ticket}"))
-                            .send().await
-                            .is_ok_and(|response| matches!(response.status(), 204 | 410))
-                    } else {
-                        true
-                    };
-                    let message = if confirmed {
-                        if ticket.is_some() {
-                            clear_resume(&join, &controls.state);
-                        }
-                        "Đã hủy lượt gửi. Bạn có thể chọn tệp khác."
-                    } else {
-                        "Chưa xác nhận được lượt hủy. Hãy tắt nhận tệp trên máy tính."
-                    };
-                    status.set_text_content(Some(message));
-                } else {
-                    match result {
-                        Ok(()) => {
-                            clear_resume(&join, &controls.state);
-                            status.set_text_content(Some("Đã lưu tất cả tệp trên máy tính. Bạn có thể gửi thêm."));
-                        }
-                        Err(error) => status.set_text_content(Some(&error)),
-                    }
-                }
-                progress(None);
-                if retry {
-                    button.set_text_content(Some("Gửi tiếp"));
-                    button.set_disabled(false);
-                } else {
-                    selection.borrow_mut().clear();
-                    input.set_value("");
-                    folder.set_value("");
-                    button.set_text_content(Some("Gửi tệp"));
-                }
-                input.set_disabled(false);
-                folder.set_disabled(!folder_supported);
-                controls.end();
-            });
-        })
-    };
-    send_button.add_event_listener_with_callback("click", callback.as_ref().unchecked_ref())?;
-    callback.forget();
-    Ok(())
 }
 
 fn progress(text: Option<&str>) {
@@ -518,7 +397,7 @@ fn clear_resume(join: &str, control: &TransferState) {
 }
 
 async fn send(
-    files: Vec<File>,
+    files: &[File],
     join: &str,
     device_ticket: &str,
     status: &Element,
@@ -538,14 +417,14 @@ async fn send(
         }
         record.joined
     } else {
-        let joined: Joined = Request::post("/api/join")
+        let request = Request::post("/api/join")
             .header("Authorization", &format!("Bearer {device_ticket}"))
-            .header("Content-Type", "application/json")
-            .body(js_sys::Uint8Array::from(manifest.as_slice()))
-            .map_err(network)?
-            .send().await.map_err(network)
-            .and_then(|response| expect(response, 201))?
-            .json().await.map_err(network)?;
+            .header("Content-Type", "application/json");
+        let response = upload_io::request(request, Some(js_sys::Uint8Array::from(manifest.as_slice()))).await?;
+        if response.status() != 201 {
+            return Err(http_error(response.status()));
+        }
+        let joined: Joined = response.json().await.map_err(network)?;
         if !valid_secret(&joined.ticket) || !BENCHMARK_CHUNK_SIZES.contains(&joined.chunk_bytes) {
             return Err("Máy tính trả về thông tin phiên không hợp lệ.".into());
         }
@@ -556,9 +435,8 @@ async fn send(
     };
     control.ticket.replace(Some(joined.ticket.clone()));
     control.check()?;
-    let phase = Request::get("/api/status")
-        .header("Authorization", &format!("Bearer {}", joined.ticket))
-        .send().await.map_err(network)?.status();
+    let request = Request::get("/api/status").header("Authorization", &format!("Bearer {}", joined.ticket));
+    let phase = upload_io::request(request, None).await?.status();
     match phase {
         208 => return Ok(()),
         204 => {}
@@ -569,7 +447,7 @@ async fn send(
         _ => return Err(http_error(phase)),
     }
     let total: u64 = offers.iter().map(|offer| offer.bytes).sum();
-    let approved = prepare_files(&files, total, &joined.ticket, status, control).await?;
+    let approved = prepare_files(files, total, &joined.ticket, status, control).await?;
     control.ready().await?;
     progress(None);
     status.set_text_content(Some("Đang gửi tệp…"));
@@ -621,9 +499,8 @@ async fn send(
             TimeoutFuture::new(delay).await;
         }
         control.check()?;
-        let response = Request::post("/api/complete")
-            .header("Authorization", &format!("Bearer {}", joined.ticket))
-            .send().await;
+        let request = Request::post("/api/complete").header("Authorization", &format!("Bearer {}", joined.ticket));
+        let response = upload_io::request(request, None).await;
         match response {
             Ok(response) if response.status() == 204 => return Ok(()),
             Ok(response) if matches!(response.status(), 401 | 403 | 410) => return Err(http_error(response.status())),
@@ -687,12 +564,10 @@ async fn prepare_files(
             TimeoutFuture::new(delay).await;
         }
         control.ready().await?;
-        let response = Request::post("/api/prepare")
+        let request = Request::post("/api/prepare")
             .header("Authorization", &format!("Bearer {ticket}"))
-            .header("Content-Type", "application/json")
-            .body(js_sys::Uint8Array::from(body.as_slice()))
-            .map_err(network)?
-            .send().await;
+            .header("Content-Type", "application/json");
+        let response = upload_io::request(request, Some(js_sys::Uint8Array::from(body.as_slice()))).await;
         match response {
             Ok(response) if response.status() == 200 => {
                 let approved: Approved = response.json().await.map_err(network)?;
@@ -723,7 +598,7 @@ async fn hash_file(
         control.ready().await?;
         let end = (offset + u64::from(MIB)).min(size);
         let blob = slice(file, offset..end)?;
-        hash.update(blob_bytes(&blob).await?);
+        hash.update(upload_io::read(&blob).await?.to_vec());
         offset = end;
         progress(offset);
     }
@@ -733,18 +608,25 @@ async fn hash_file(
 async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str, control: &TransferState, window: &Cell<TransferWindow>) -> Result<u64> {
     let size = range.end - range.start;
     let mut last_error = network_error();
+    let mut patch_limit = size;
     for delay in RETRY_DELAYS_MS {
         if delay != 0 {
             TimeoutFuture::new(delay).await;
         }
         control.ready().await?;
-        match attempt_part(file, file_index, index, range.clone(), grant).await {
+        match attempt_part(file, file_index, index, range.clone(), grant, patch_limit, control).await {
             Ok(()) => return Ok(size),
             Err(error @ SendError::Message(_)) => return Err(error),
             Err(error) => {
+                if control.paused_since.get().is_none() && !control.cancelled.get() {
+                    progress(Some("Đang thử gửi tiếp…"));
+                }
                 let mut tuning = window.get();
                 tuning.retry();
                 window.set(tuning);
+                // Shorter PATCHes can finish within the receiver's request
+                // deadline on a slow link. Keep the same registered chunk.
+                patch_limit = (patch_limit / 2).max(128 * 1024);
                 last_error = error;
             }
         }
@@ -752,58 +634,70 @@ async fn upload_part(file: &File, file_index: usize, index: u64, range: Range<u6
     Err(last_error)
 }
 
-async fn attempt_part(file: &File, file_index: usize, index: u64, range: Range<u64>, grant: &str) -> Result<()> {
+async fn attempt_part(
+    file: &File, file_index: usize, index: u64, range: Range<u64>,
+    grant: &str, patch_limit: u64, control: &TransferState,
+) -> Result<()> {
     let size = range.end - range.start;
-    let created = Request::post("/files")
+    let request = Request::post("/files")
         .header("Tus-Resumable", PROTOCOL)
         .header("Authorization", grant)
         .header("QRDrop-File", &file_index.to_string())
         .header("QRDrop-Chunk", &index.to_string())
-        .header("Upload-Length", &size.to_string())
-        .send().await.map_err(network)
-        .and_then(|response| expect(response, 201))?;
+        .header("Upload-Length", &size.to_string());
+    let created = upload_io::request(request, None).await?;
+    if created.status() != 201 {
+        return Err(http_error(created.status()));
+    }
     let location = created.headers().get("location")
         .filter(|value| value.strip_prefix("/files/").is_some_and(|id| {
             !id.is_empty() && id.bytes().all(|n| n.is_ascii_alphanumeric() || n == b'-' || n == b'_')
         }))
         .ok_or_else(|| "Không mở được lượt gửi. Hãy quét mã QR mới.".to_owned())?;
-    let offset = if created.headers().get("upload-offset").as_deref() == Some("0") {
+    let mut offset = if created.headers().get("upload-offset").as_deref() == Some("0") {
         0
     } else {
         chunk_offset(&location, grant, size).await?
     };
-    if offset == size {
-        return Ok(());
+    while offset < size {
+        control.ready().await?;
+        let end = (offset + patch_limit).min(size);
+        let remaining = slice(file, range.start + offset..range.start + end)?;
+        patch_bytes(&location, grant, offset, end, &remaining).await?;
+        offset = end;
     }
+    Ok(())
+}
 
-    let remaining = slice(file, range.start + offset..range.end)?;
-    let checksum = STANDARD.encode(Sha256::digest(blob_bytes(&remaining).await?));
-    let patched = Request::patch(&location)
+async fn patch_bytes(location: &str, grant: &str, offset: u64, end: u64, remaining: &Blob) -> Result<()> {
+    let bytes = upload_io::read(remaining).await?;
+    let checksum = STANDARD.encode(Sha256::digest(bytes.to_vec()));
+    let request = Request::patch(location)
         .header("Tus-Resumable", PROTOCOL)
         .header("Authorization", grant)
         .header("Content-Type", "application/offset+octet-stream")
         .header("Upload-Offset", &offset.to_string())
-        .header("Upload-Checksum", &format!("sha256 {checksum}"))
-        .body(remaining)
-        .map_err(network)?
-        .send().await.map_err(network)?;
+        .header("Upload-Checksum", &format!("sha256 {checksum}"));
+    let patched = upload_io::request(request, Some(bytes)).await?;
     // A previous PATCH can succeed even if its response is lost. A retry
     // rereads the receiver's offset before deciding which bytes are missing.
     if patched.status() == 409 {
         return Err(SendError::Retry("Kiểm tra kết nối rồi chọn Gửi tiếp.".into()));
     }
-    let patched = expect(patched, 204)?;
-    if patched.headers().get("upload-offset").and_then(|value| value.parse().ok()) != Some(size) {
+    if patched.status() != 204 {
+        return Err(http_error(patched.status()));
+    }
+    if patched.headers().get("upload-offset").and_then(|value| value.parse().ok()) != Some(end) {
         return Err("Máy tính chưa xác nhận đủ dữ liệu.".into());
     }
     Ok(())
 }
 
 async fn chunk_offset(location: &str, grant: &str, size: u64) -> Result<u64> {
-    let head = Request::get(location).method("HEAD".parse().unwrap())
+    let request = Request::get(location).method("HEAD".parse().unwrap())
         .header("Tus-Resumable", PROTOCOL)
-        .header("Authorization", grant)
-        .send().await.map_err(network)?;
+        .header("Authorization", grant);
+    let head = upload_io::request(request, None).await?;
     if !matches!(head.status(), 200 | 204) {
         return Err(http_error(head.status()));
     }
@@ -816,11 +710,6 @@ async fn chunk_offset(location: &str, grant: &str, size: u64) -> Result<u64> {
 fn slice(file: &File, span: Range<u64>) -> Result<Blob> {
     file.slice_with_f64_and_f64(span.start as f64, span.end as f64)
         .map_err(|_| "Không thể đọc tệp đã chọn.".into())
-}
-
-async fn blob_bytes(blob: &Blob) -> Result<Vec<u8>> {
-    let buffer = JsFuture::from(blob.array_buffer()).await.map_err(|_| "Không thể đọc tệp đã chọn.".to_owned())?;
-    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
 }
 
 fn expect(response: Response, expected: u16) -> Result<Response> {

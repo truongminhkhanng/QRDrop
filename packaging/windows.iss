@@ -23,16 +23,18 @@ OutputBaseFilename=QRDrop-Windows-{#AppArch}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=..\crates\qrdrop-desktop\assets\QRDrop.ico
 
 [Tasks]
 Name: "lanfirewall"; Description: "Allow file transfers on private networks (requires administrator approval)"; Check: ShowLanTask
 
 [Files]
+Source: "..\crates\qrdrop-desktop\assets\QRDrop.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Binary}"; DestDir: "{app}"; DestName: "QRDrop.exe"; Flags: ignoreversion
 Source: "..\crates\qrdrop-desktop\assets\NotoSans-OFL.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\QRDrop"; Filename: "{app}\QRDrop.exe"
+Name: "{autoprograms}\QRDrop"; Filename: "{app}\QRDrop.exe"; IconFilename: "{app}\QRDrop.ico"
 
 [InstallDelete]
 Type: files; Name: "{autoprograms}\QRDrop V2.lnk"
