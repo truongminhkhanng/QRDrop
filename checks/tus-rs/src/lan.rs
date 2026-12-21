@@ -204,6 +204,20 @@ impl LanReceiver {
         Self::bind(ip, staging_root, false, Some(web), Some(destination), true).await
     }
 
+    /// Offer an independent invitation once a phone has opened the first one.
+    pub async fn invite_second_phone(&self, staging: &Path, web: WebAssets) -> io::Result<Option<Self>> {
+        let Some(output) = &self.state.output else { return Ok(None) };
+        let occupied = matches!(*self.state.pairing.lock().await,
+            Pairing::DevicePending(_) | Pairing::DeviceApproved { .. } |
+            Pairing::Preparing { .. } | Pairing::Approved { .. });
+        if !occupied { return Ok(None); }
+        let SocketAddr::V4(address) = self.address() else {
+            return Err(io::Error::other("expected IPv4 receiver"));
+        };
+        Self::bind(*address.ip(), staging, self.state.loopback, Some(web), Some(&output.path), true)
+            .await.map(Some)
+    }
+
     pub async fn enable_sharing(ip: Ipv4Addr, staging_root: &Path, web: WebAssets) -> io::Result<Self> {
         Self::bind(ip, staging_root, false, Some(web), None, false).await
     }
@@ -1253,14 +1267,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn receiver_pairs_transfers_and_disables_over_actual_tcp() {
+    async fn two_phones_pair_transfer_and_disable_over_actual_tcp() {
         let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("received");
+        std::fs::create_dir(&destination).unwrap();
+        let web = WebAssets { module: b"export default function() {}", wasm: b"test asset" };
         let server = LanReceiver::bind(
             Ipv4Addr::LOCALHOST,
             root.path(),
             true,
-            Some(WebAssets { module: b"export default function() {}", wasm: b"test asset" }),
-            Some(root.path()),
+            Some(web),
+            Some(&destination),
             true,
         ).await.unwrap();
         let address = server.address();
@@ -1268,18 +1285,38 @@ mod tests {
         assert!(page.contains("Gửi tệp đến máy tính"));
         let wasm = http(address, "GET", "/assets/qrdrop_web_bg.wasm", &[], b"").await;
         assert!(wasm.contains("content-type: application/wasm"));
+        assert!(server.invite_second_phone(root.path(), web).await.unwrap().is_none());
+        let first_auth = pair_phone(&server).await;
+        let second = server.invite_second_phone(root.path(), web).await.unwrap().unwrap();
+        assert_ne!(server.address(), second.address());
+        let second_auth = pair_phone(&second).await;
+        assert!(server.decide_device(true).await);
+        assert!(matches!(second.device_approval().await, Some(DeviceApproval::Pending { .. })));
+        assert!(second.decide_device(true).await);
+        let active = tokio::sync::Barrier::new(2);
+        tokio::join!(
+            transfer_file(&server, first_auth, &destination, "Album/first.dng", b"original", &active),
+            transfer_file(&second, second_auth, &destination, "Album/second.dng", b"second!!", &active)
+        );
+        server.disable().await.unwrap();
+        assert!(TcpStream::connect(address).await.is_err());
+        assert!(matches!(second.device_approval().await, Some(DeviceApproval::Approved)));
+        second.disable().await.unwrap();
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(destination.join("Album")).unwrap().count(), 2);
+    }
+
+    async fn pair_phone(server: &LanReceiver) -> (String, String) {
+        let address = server.address();
         let qr = server.qr_url().await.unwrap();
         let secret = qr.split_once("#join=").unwrap().1;
         let join_auth = format!("Bearer {secret}");
-        let sha256: [u8; 32] = Sha256::digest(b"original").into();
-        let manifest = serde_json::to_vec(&serde_json::json!([
-            { "path": "Album/original.dng", "bytes": 8, "sha256": sha256 }
-        ])).unwrap();
+        let manifest = br#"[{"path":"pending.dng","bytes":8}]"#.as_slice();
         let join_headers = [
             ("Authorization", join_auth.as_str()),
             ("Content-Type", "application/json"),
         ];
-        let bypass = http(address, "POST", "/api/join", &join_headers, &manifest).await;
+        let bypass = http(address, "POST", "/api/join", &join_headers, manifest).await;
         assert!(bypass.starts_with("HTTP/1.1 401"));
         let pair = http(address, "POST", "/api/pair", &join_headers, b"").await;
         assert!(pair.starts_with("HTTP/1.1 201"));
@@ -1289,10 +1326,22 @@ mod tests {
             ("Authorization", device_auth.as_str()),
             ("Content-Type", "application/json"),
         ];
-        let before_approval = http(address, "POST", "/api/join", &device_headers, &manifest).await;
+        let before_approval = http(address, "POST", "/api/join", &device_headers, manifest).await;
         assert!(before_approval.starts_with("HTTP/1.1 401"));
         assert!(server.pending().await.is_none());
-        assert!(server.decide_device(true).await);
+        (join_auth, device_auth)
+    }
+
+    async fn transfer_file(
+        server: &LanReceiver, (join_auth, device_auth): (String, String), directory: &Path,
+        file: &str, payload: &[u8; 8], active: &tokio::sync::Barrier,
+    ) {
+        let address = server.address();
+        let device_headers = [("Authorization", device_auth.as_str()), ("Content-Type", "application/json")];
+        let sha256: [u8; 32] = Sha256::digest(payload).into();
+        let manifest = serde_json::to_vec(&serde_json::json!([
+            { "path": file, "bytes": 8, "sha256": sha256 }
+        ])).unwrap();
         let joined = http(address, "POST", "/api/join", &device_headers, &manifest).await;
         assert!(joined.starts_with("HTTP/1.1 201"));
         let response = response_body(&joined);
@@ -1302,6 +1351,7 @@ mod tests {
         assert!(server.qr_url().await.is_none());
         let status_headers = [("Authorization", ticket_auth.as_str())];
         assert_eq!(server.active_batch_size().await, Some(1));
+        active.wait().await;
         let status = http(address, "GET", "/api/status", &status_headers, b"").await;
         let response = response_body(&status);
         let upload_auth = format!("Bearer {}", response["grant"].as_str().unwrap());
@@ -1325,7 +1375,7 @@ mod tests {
         let finish_headers = [("Authorization", upload_auth.as_str())];
         let incomplete = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(incomplete.starts_with("HTTP/1.1 422"));
-        assert!(!root.path().join("Album/original.dng").exists());
+        assert!(!directory.join(file).exists());
         let checksum = format!("sha256 {}", STANDARD.encode(sha256));
         let uploaded = http(
             address,
@@ -1338,7 +1388,7 @@ mod tests {
                 ("Upload-Offset", "0"),
                 ("Upload-Checksum", &checksum),
             ],
-            b"original",
+            payload,
         ).await;
         assert!(uploaded.starts_with("HTTP/1.1 204"));
         assert_eq!(server.receive_progress().await, Some((8, 8)));
@@ -1349,16 +1399,16 @@ mod tests {
         let resumed = http(address, "HEAD", path, &[ ("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0") ], b"").await;
         assert!(resumed.lines().any(|line| line == "upload-offset: 8"));
         assert_eq!(server.receive_progress().await, Some((8, 8)));
-        let destination = root.path().join("Album/original.dng");
+        let destination = directory.join(file);
         let saved = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(saved.starts_with("HTTP/1.1 204"));
         let retry = http(address, "POST", "/api/finish/0", &finish_headers, b"").await;
         assert!(retry.starts_with("HTTP/1.1 204"));
         let saved = server.take_saved_files();
         assert_eq!(saved.len(), 1);
-        assert_eq!(saved[0].path, "Album/original.dng");
+        assert_eq!(saved[0].path, file);
         assert_eq!(saved[0].bytes, 8);
-        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
+        assert_eq!(std::fs::read(&destination).unwrap(), payload);
         let denied = http(address, "POST", "/api/cancel", &[("Authorization", &join_auth)], b"").await;
         assert!(denied.starts_with("HTTP/1.1 401"));
         for _ in 0..2 {
@@ -1369,10 +1419,7 @@ mod tests {
         assert!(retired.starts_with("HTTP/1.1 208"));
         let revoked = http(address, "HEAD", path, &[("Authorization", &upload_auth), ("Tus-Resumable", "1.0.0")], b"").await;
         assert!(revoked.starts_with("HTTP/1.1 401"));
-        assert_eq!(std::fs::read(&destination).unwrap(), b"original");
-        server.disable().await.unwrap();
-        assert!(TcpStream::connect(address).await.is_err());
-        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read(&destination).unwrap(), payload);
     }
 }
 

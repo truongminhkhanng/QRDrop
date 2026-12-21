@@ -39,3 +39,5 @@ The open browser tab can queue additional batches during a transfer and drains t
 Browser uploads bound file reads and transfer requests, then retry from the receiver's offset with smaller PATCH bodies. A stalled 40 MiB transfer resumed in Chromium. Physical phone verification is pending. [Upload recovery](HISTORY/2026-12-21.md#khôi-phục-lượt-gửi-đang-đứng-ở-5).
 
 The Windows desktop build embeds the app icon. Setup and its Start shortcut use the same multi-resolution ICO. [Windows packaging verification](HISTORY/2026-12-21.md#biểu-tượng-windows).
+
+Desktop receiving supports two phones concurrently. Opening the first invitation creates a separate QR and desktop approval for the next phone. Both use the selected destination. See [two-phone verification](HISTORY/2026-12-21.md#nhận-từ-hai-điện-thoại).

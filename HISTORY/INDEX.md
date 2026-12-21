@@ -127,3 +127,5 @@ Interaction 004 follow-up: complete before GitHub upload; no writes performed. A
 2026-12-21 · [Khôi phục lượt gửi đang đứng ở 5%](2026-12-21.md#khôi-phục-lượt-gửi-đang-đứng-ở-5).
 
 2026-12-21 · [Biểu tượng Windows](2026-12-21.md#biểu-tượng-windows).
+
+2026-12-21 · [Nhận từ hai điện thoại](2026-12-21.md#nhận-từ-hai-điện-thoại).

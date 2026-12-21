@@ -50,15 +50,20 @@ pub enum Event {
 pub struct Snapshot {
     pub enabled: bool,
     pub receiving: bool,
-    pub generation: u64,
     pub sharing_live: bool,
     pub qr_url: Option<String>,
+    pub phones: Vec<PhoneSnapshot>,
+    pub nearby: Option<NearbyAccess>,
+}
+
+pub struct PhoneSnapshot {
+    pub generation: u64,
+    pub slot: usize,
     pub device: Option<DeviceApproval>,
     pub saved: usize,
     pub completed: bool,
     pub expected: Option<usize>,
     pub receive_progress: Option<(u64, u64)>,
-    pub nearby: Option<NearbyAccess>,
 }
 
 pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, context: Context) {
@@ -79,6 +84,9 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
     runtime.block_on(async move {
         let mut running = None;
         let mut generation = 0u64;
+        let mut second = None;
+        let mut second_generation = 1u64;
+        let mut next_attempt = std::time::Instant::now();
         let mut receive_config: Option<(Ipv4Addr, PathBuf)> = None;
         let mut peer: Option<Arc<PeerShare>> = None;
         let mut discovery: Option<Discovery> = None;
@@ -97,21 +105,21 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 Ok(listener) => {
                                     running = Some(listener);
                                     receive_config = Some((address, folder));
-                                    generation = generation.wrapping_add(1);
+                                    generation = generation.wrapping_add(2);
                                     None
                                 }
                                 Err(_) => Some("Không thể bật nhận tệp. Kiểm tra mạng nội bộ và thư mục nhận."),
                             }
                         }
-                        Some(Command::DecideDevice { generation: request, accept }) if request == generation => {
-                            match &running {
+                        Some(Command::DecideDevice { generation: request, accept }) => {
+                            let listener = if request == generation { running.as_ref() } else if request == second_generation { second.as_ref() } else { None };
+                            match listener {
                                 Some(listener) if listener.decide_device(accept).await => {
                                     (!accept).then_some("Đã từ chối thiết bị.")
                                 }
                                 _ => Some("Yêu cầu kết nối đã hết hạn."),
                             }
                         }
-                        Some(Command::DecideDevice { .. }) => Some("Yêu cầu kết nối đã hết hạn."),
                         Some(Command::Share { address, files }) => {
                             if running.is_none() {
                                 match LanReceiver::enable_sharing(address, staging.path(), WEB).await {
@@ -284,6 +292,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             None
                         }
                         Some(Command::Refresh { address, folder }) => {
+                            close_phone(second.take()).await;
+                            next_attempt = std::time::Instant::now();
                             if let Some(discovery) = &mut discovery { discovery.withdraw(); }
                             if let Some(task) = sharing.take() {
                                 task.abort();
@@ -296,7 +306,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                                 Ok(listener) => {
                                     running = Some(listener);
                                     receive_config = Some((address, folder));
-                                    generation = generation.wrapping_add(1);
+                                    generation = generation.wrapping_add(2);
                                     None
                                 }
                                 Err(_) => {
@@ -306,6 +316,8 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                             }
                         }
                         Some(Command::Disable) => {
+                            close_phone(second.take()).await;
+                            next_attempt = std::time::Instant::now();
                             receive_config = None;
                             if let Some(discovery) = &mut discovery { discovery.withdraw(); }
                             if let Some(task) = sharing.take() {
@@ -337,28 +349,44 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
                         None => false,
                     };
                     let staging_is_active = sharing.as_ref().is_some_and(|task| !task.is_finished());
-                    if renew && !staging_is_active {
+                    if renew && !staging_is_active && std::time::Instant::now() >= next_attempt {
                         if let Some((address, folder)) = receive_config.as_ref() {
-                            if let Some(listener) = running.take() {
-                                if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
-                            }
                             match LanReceiver::enable_with_web(*address, staging.path(), WEB, folder).await {
                                 Ok(listener) => {
-                                    generation = generation.wrapping_add(1);
+                                    close_phone(running.take()).await;
+                                    generation = generation.wrapping_add(2);
                                     running = Some(listener);
                                 }
                                 Err(_) => {
-                                    receive_config = None;
+                                    next_attempt = std::time::Instant::now() + Duration::from_secs(5);
                                     let _ = events.send(Event::Ready(Some("Chưa tạo được mã QR mới. Kiểm tra mạng nội bộ rồi bật nhận tệp lại.")));
                                 }
                             }
                         }
                     }
-                    send_snapshot(&events, &context, running.as_ref(), generation).await;
+                    if let Some(phone) = &second && phone.should_renew_receive().await {
+                        close_phone(second.take()).await;
+                    }
+                    if let Some(primary) = &running
+                        && second.is_none() && std::time::Instant::now() >= next_attempt
+                    {
+                        match primary.invite_second_phone(staging.path(), WEB).await {
+                            Ok(None) => {}
+                            Ok(Some(phone)) => {
+                                second_generation = second_generation.wrapping_add(2);
+                                second = Some(phone);
+                            }
+                            Err(_) => {
+                                next_attempt = std::time::Instant::now() + Duration::from_secs(5);
+                                let _ = events.send(Event::Ready(Some("Chưa mở được kết nối cho điện thoại thứ hai. QRDrop sẽ thử lại.")));
+                            }
+                        }
+                    }
+                    send_snapshot(&events, &context, running.as_ref(), generation, second.as_ref(), second_generation).await;
                     continue;
                 }
             };
-            send_snapshot(&events, &context, running.as_ref(), generation).await;
+            send_snapshot(&events, &context, running.as_ref(), generation, second.as_ref(), second_generation).await;
             let _ = events.send(Event::Ready(message));
             context.request_repaint();
         }
@@ -371,6 +399,7 @@ pub fn run(mut commands: UnboundedReceiver<Command>, events: Sender<Event>, cont
             task.abort();
             let _ = task.await;
         }
+        close_phone(second).await;
         if let Some(listener) = running {
             if let Ok(saved) = listener.disable_and_collect().await { record_saved(saved); }
         }
@@ -382,26 +411,43 @@ async fn send_snapshot(
     context: &Context,
     running: Option<&LanReceiver>,
     generation: u64,
+    second: Option<&LanReceiver>,
+    second_generation: u64,
 ) {
     let mut snapshot = Snapshot::default();
     if let Some(listener) = running {
+        snapshot.sharing_live = listener.has_live_share().await;
+        snapshot.nearby = listener.pending_share_access().await;
+    }
+    for (slot, (listener, generation)) in [(running, generation), (second, second_generation)].into_iter().enumerate() {
+        let Some(listener) = listener else { continue };
+        snapshot.enabled = true;
+        if !listener.is_receiving() { continue; }
+        snapshot.receiving = true;
         record_saved(listener.take_saved_files());
-        snapshot = Snapshot {
-            enabled: true,
-            receiving: listener.is_receiving(),
-            generation,
-            sharing_live: listener.has_live_share().await,
-            qr_url: listener.qr_url().await,
-            device: listener.device_approval().await,
-            saved: listener.saved_count(),
-            completed: listener.last_batch_completed().await,
-            expected: listener.active_batch_size().await,
-            receive_progress: listener.receive_progress().await,
-            nearby: listener.pending_share_access().await,
-        };
+        if let Some(url) = listener.qr_url().await {
+            snapshot.qr_url.get_or_insert(url);
+            continue;
+        }
+        let device = listener.device_approval().await;
+        let expected = listener.active_batch_size().await;
+        if device.is_some() || expected.is_some() {
+            snapshot.phones.push(PhoneSnapshot {
+                generation, slot, device, expected,
+                saved: listener.saved_count(),
+                completed: listener.last_batch_completed().await,
+                receive_progress: listener.receive_progress().await,
+            });
+        }
     }
     let _ = events.send(Event::Snapshot(snapshot));
     context.request_repaint();
+}
+
+async fn close_phone(listener: Option<LanReceiver>) {
+    if let Some(listener) = listener && let Ok(saved) = listener.disable_and_collect().await {
+        record_saved(saved);
+    }
 }
 
 fn record_saved(saved: Vec<SavedFile>) {

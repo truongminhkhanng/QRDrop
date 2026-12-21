@@ -26,6 +26,8 @@ Bản phát hành hiện tại có bộ cài Windows x64, Windows ARM64, macOS a
 3. Đối chiếu bốn chữ số trên hai màn hình. Nếu khớp, bấm **Cho phép kết nối** trên máy nhận.
 4. Trên điện thoại, chọn tệp rồi bấm **Gửi tệp**. Khi tiến trình đạt 100%, giữ trang mở trong lúc máy tính kiểm tra và lưu. Bạn có thể đóng trang khi thấy thông báo đã lưu tất cả tệp.
 
+**Gửi từ hai điện thoại cùng lúc.** Sau khi điện thoại đầu tiên mở liên kết QR, máy tính hiện mã QR mới. Dùng điện thoại thứ hai cùng mạng quét mã mới này. Đối chiếu và duyệt mã riêng của từng điện thoại. Cả hai có thể gửi vào thư mục đã chọn cùng lúc. Máy tính hiển thị tiến trình của từng máy.
+
 Trong lúc gửi, chọn thêm tệp hoặc thư mục rồi bấm **Thêm vào hàng chờ**. Giữ trang mở. Khi máy tính xác nhận đã lưu lượt hiện tại, QRDrop tự gửi lượt kế tiếp theo thứ tự đã thêm. Nếu mất kết nối, bấm **Gửi tiếp** sau khi có mạng trở lại. Các lượt chờ được giữ trong tab đang mở, trong thời hạn 30 phút của phiên đã duyệt.
 
 Trước khi truyền, QRDrop kiểm tra dung lượng trống ở nơi lưu tạm và thư mục đích. Máy nhận đối chiếu kích thước và SHA-256 trước khi xác nhận lưu. Nếu trùng tên, tệp đã có vẫn được giữ nguyên.

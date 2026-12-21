@@ -69,7 +69,7 @@ struct Desktop {
     update_status: Option<Result<Option<update::Available>, ()>>,
     default_folder: Option<PathBuf>,
     snapshot: Snapshot,
-    receive_started: Option<std::time::Instant>,
+    receive_started: std::collections::HashMap<u64, std::time::Instant>,
     qr: Option<TextureHandle>,
     qr_url: Option<String>,
     share_qr: Option<TextureHandle>,
@@ -109,7 +109,7 @@ impl Desktop {
             update_status: None,
             default_folder,
             snapshot: Snapshot::default(),
-            receive_started: None,
+            receive_started: Default::default(),
             qr: None,
             qr_url: None,
             share_qr: None,
@@ -150,10 +150,11 @@ impl Desktop {
         while let Ok(event) = self.events.try_recv() {
             match event {
                 Event::Snapshot(snapshot) => {
-                    if snapshot.receive_progress.is_none() {
-                        self.receive_started = None;
-                    } else if self.snapshot.receive_progress.is_none() || snapshot.generation != self.snapshot.generation {
-                        self.receive_started = Some(std::time::Instant::now());
+                    self.receive_started.retain(|id, _| snapshot.phones.iter().any(|phone| phone.generation == *id && phone.receive_progress.is_some()));
+                    for phone in &snapshot.phones {
+                        if phone.receive_progress.is_some() {
+                            self.receive_started.entry(phone.generation).or_insert_with(std::time::Instant::now);
+                        }
                     }
                     if snapshot.qr_url != self.qr_url {
                         self.qr = snapshot.qr_url.as_deref().and_then(|url| qr_texture(context, url));
@@ -264,39 +265,45 @@ impl eframe::App for Desktop {
                     ui.heading("Nhận tệp");
                     ui.vertical_centered(|ui| {
                         if self.snapshot.receiving {
-                            if let Some(DeviceApproval::Pending { peer, code, time_left }) = &self.snapshot.device {
-                                ui.heading("Cho phép thiết bị kết nối?");
-                                ui.label(format!("Địa chỉ mạng: {peer}"));
-                                ui.label("Mã kết nối");
-                                ui.label(egui::RichText::new(code).size(38.0).strong());
-                                ui.label(format!("Kiểm tra mã khớp trước khi duyệt. Còn {} giây.", time_left.as_secs() + 1));
-                                ui.horizontal_wrapped(|ui| {
-                                    for (label, accept) in [("Từ chối", false), ("Cho phép kết nối", true)] {
-                                        if ui.add_enabled(!self.busy, egui::Button::new(label)).clicked() {
-                                            self.request(Command::DecideDevice { generation: self.snapshot.generation, accept });
+                            let mut decision = None;
+                            for phone in &self.snapshot.phones {
+                                ui.strong(format!("Điện thoại {}", phone.slot + 1));
+                                if let Some(DeviceApproval::Pending { peer, code, time_left }) = &phone.device {
+                                    ui.heading("Cho phép thiết bị kết nối?");
+                                    ui.label(format!("Địa chỉ mạng: {peer}"));
+                                    ui.label("Mã kết nối");
+                                    ui.label(egui::RichText::new(code).size(38.0).strong());
+                                    ui.label(format!("Kiểm tra mã khớp trước khi duyệt. Còn {} giây.", time_left.as_secs() + 1));
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (label, accept) in [("Từ chối", false), ("Cho phép kết nối", true)] {
+                                            if ui.add_enabled(!self.busy, egui::Button::new(label)).clicked() {
+                                                decision = Some(Command::DecideDevice { generation: phone.generation, accept });
+                                            }
+                                        }
+                                    });
+                                } else if let Some(expected) = phone.expected {
+                                    ui.heading(match phone.receive_progress {
+                                        None => "Thiết bị đang chuẩn bị tệp",
+                                        Some((received, total)) if received == total => "Đang kiểm tra và lưu tệp…",
+                                        Some(_) => "Đang nhận tệp",
+                                    });
+                                    ui.label(format!("Đã lưu {} / {} tệp.", phone.saved, expected));
+                                    if let Some((received, total)) = phone.receive_progress.filter(|(_, total)| *total > 0) {
+                                        ui.add(egui::ProgressBar::new(received as f32 / total as f32).show_percentage());
+                                        if received < total && received > 0 && let Some(start) = self.receive_started.get(&phone.generation) {
+                                            let speed = received as f64 / start.elapsed().as_secs_f64().max(0.001);
+                                            let seconds = ((total - received) as f64 / speed).ceil() as u64;
+                                            ui.label(format!("{:.1} MB/s · Còn khoảng {seconds} giây", speed / 1_000_000.0));
                                         }
                                     }
-                                });
-                            } else if let Some(expected) = self.snapshot.expected {
-                                ui.heading(match self.snapshot.receive_progress {
-                                    None => "Thiết bị đang chuẩn bị tệp",
-                                    Some((received, total)) if received == total => "Đang kiểm tra và lưu tệp…",
-                                    Some(_) => "Đang nhận tệp",
-                                });
-                                ui.label(format!("Đã lưu {} / {} tệp.", self.snapshot.saved, expected));
-                                if let Some((received, total)) = self.snapshot.receive_progress.filter(|(_, total)| *total > 0) {
-                                    ui.add(egui::ProgressBar::new(received as f32 / total as f32).show_percentage());
-                                    if received < total && received > 0 && let Some(start) = self.receive_started {
-                                        let speed = received as f64 / start.elapsed().as_secs_f64().max(0.001);
-                                        let seconds = ((total - received) as f64 / speed).ceil() as u64;
-                                        ui.label(format!("{:.1} MB/s · Còn khoảng {seconds} giây", speed / 1_000_000.0));
-                                    }
+                                } else if matches!(phone.device, Some(DeviceApproval::Approved)) {
+                                    ui.heading(if phone.completed { "Đã lưu tất cả tệp trên máy tính" } else { "Thiết bị đã được duyệt" });
+                                    ui.label("Bạn có thể gửi thêm tệp từ thiết bị đã duyệt.");
                                 }
-                            } else if matches!(self.snapshot.device, Some(DeviceApproval::Approved)) {
-                                ui.heading(if self.snapshot.completed { "Đã lưu tất cả tệp trên máy tính" } else { "Thiết bị đã được duyệt" });
-                                ui.label("Bạn có thể gửi thêm tệp từ thiết bị đã duyệt.");
-                            } else if let Some(qr) = &self.qr {
-                                ui.heading("Quét mã QR để gửi tệp");
+                            }
+                            if let Some(command) = decision { self.request(command); }
+                            if let Some(qr) = &self.qr {
+                                ui.heading(if self.snapshot.phones.is_empty() { "Quét mã QR để gửi tệp" } else { "Quét mã bằng điện thoại thứ hai" });
                                 ui.image((qr.id(), egui::vec2(240.0, 240.0)));
                                 if let Some(url) = &self.qr_url {
                                     if ui.button("Sao chép liên kết nhận tệp").clicked() {
@@ -305,7 +312,7 @@ impl eframe::App for Desktop {
                                     }
                                 }
                                 ui.label("Quét QR hoặc mở liên kết trên thiết bị cùng mạng.");
-                            } else {
+                            } else if self.snapshot.phones.is_empty() {
                                 ui.heading("Mã QR đã hết hạn");
                                 ui.label("Đang chờ mã mới. Bạn có thể chọn Làm mới QR.");
                             }
@@ -335,7 +342,7 @@ impl eframe::App for Desktop {
                                 }
                             }
                         }
-                        if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.expected.is_none() && !self.snapshot.sharing_live && !self.sharing, egui::Button::new("Làm mới QR nhận")).clicked() {
+                        if ui.add_enabled(!self.busy && self.snapshot.receiving && self.snapshot.phones.iter().all(|phone| phone.expected.is_none()) && !self.snapshot.sharing_live && !self.sharing, egui::Button::new("Làm mới QR nhận")).clicked() {
                             if let (Some(address), Some(folder)) = (self.address, self.folder.clone()) {
                                 self.request(Command::Refresh { address, folder });
                             }
