@@ -1,7 +1,7 @@
 name: QRDrop build
 on:
   push:
-    branches: [main, master, rewrite/rust-native-v2]
+    branches: [main, master, rewrite/rust-native-v2, release/qrdrop-v2.0.1-build]
     tags: [qrdrop-v2.0.0]
     paths:
       - 'Cargo.toml'
@@ -36,10 +36,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-26, ubuntu-24.04]
+        os: [windows-latest, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -54,6 +56,8 @@ jobs:
         working-directory: checks/fileloft
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
 
@@ -64,6 +68,8 @@ jobs:
         working-directory: checks/tus-rs
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
       - name: Verify receiving when the destination is full
@@ -81,6 +87,8 @@ jobs:
         working-directory: crates/qrdrop-web
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: rustup target add wasm32-unknown-unknown --toolchain stable
       - run: cargo +stable build --locked --release --target wasm32-unknown-unknown
@@ -107,6 +115,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           name: qrdrop-web
@@ -118,17 +128,19 @@ jobs:
         run: cargo +stable test --locked --manifest-path checks/tus-rs/Cargo.toml --lib wasm_browser_upload_and_download -- --ignored --nocapture
 
   desktop:
-    needs: [web, browser, tus-rs, core]
+    needs: [web, browser, tus-rs]
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm, macos-26, ubuntu-24.04]
+        os: [windows-latest, windows-11-arm, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: crates/qrdrop-desktop
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           name: qrdrop-web
@@ -242,8 +254,11 @@ jobs:
       - if: runner.os == 'macOS'
         name: Build and test macOS disk image
         run: |
-          lipo target/release/qrdrop-desktop -verify_arch arm64
-          bash ../../packaging/macos.sh target/release/qrdrop-desktop dist "$QRDROP_PACKAGE_VERSION"
+          rustup target add aarch64-apple-darwin --toolchain stable
+          cargo +stable build --locked --release --target aarch64-apple-darwin
+          lipo -create target/release/qrdrop-desktop target/aarch64-apple-darwin/release/qrdrop-desktop -output target/release/qrdrop-universal
+          lipo target/release/qrdrop-universal -verify_arch x86_64 arm64
+          bash ../../packaging/macos.sh target/release/qrdrop-universal dist "$QRDROP_PACKAGE_VERSION"
       - name: Record installer SHA-256
         shell: pwsh
         run: |
@@ -269,13 +284,15 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_release) ||
       (github.event_name == 'push' && github.ref == 'refs/tags/qrdrop-v2.0.0')
-    needs: [desktop, fileloft]
+    needs: [desktop, fileloft, core]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     concurrency: qrdrop-draft-release
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           pattern: qrdrop-installer-*
