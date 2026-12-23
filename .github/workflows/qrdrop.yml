@@ -28,12 +28,15 @@ on:
 permissions:
   contents: read
 
+env:
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+
 jobs:
   core:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-15, ubuntu-24.04]
+        os: [windows-latest, macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -119,7 +122,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, windows-11-arm, macos-15, ubuntu-24.04]
+        os: [windows-latest, windows-11-arm, macos-26, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
