@@ -40,8 +40,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --locked --all-targets -- -D warnings
@@ -56,8 +54,6 @@ jobs:
         working-directory: checks/fileloft
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
 
@@ -68,8 +64,6 @@ jobs:
         working-directory: checks/tus-rs
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --locked
       - name: Verify receiving when the destination is full
@@ -87,8 +81,6 @@ jobs:
         working-directory: crates/qrdrop-web
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - run: rustup toolchain install stable --profile minimal
       - run: rustup target add wasm32-unknown-unknown --toolchain stable
       - run: cargo +stable build --locked --release --target wasm32-unknown-unknown
@@ -115,8 +107,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           name: qrdrop-web
@@ -139,8 +129,6 @@ jobs:
         working-directory: crates/qrdrop-desktop
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           name: qrdrop-web
@@ -291,8 +279,6 @@ jobs:
     concurrency: qrdrop-draft-release
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: 2e305433360c138fe0f9f1aee95fd79d8836f1df
       - uses: actions/download-artifact@v4
         with:
           pattern: qrdrop-installer-*
